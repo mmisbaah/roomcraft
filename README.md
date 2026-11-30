@@ -144,6 +144,38 @@ of room (`ROOM_EXTRA_KINDS`).
 `npm run test:living` fills seven room shapes on all three tiers, several times over, and
 fails on any of those problems: about 10,000 checks per run.
 
+### Bedroom and kitchen composers
+
+`src/logic/roomplan.ts` does the same for bedrooms (including guest and kids' rooms) and
+kitchens:
+
+- **Bedroom:** the headboard goes against a solid wall, never a window or the door wall,
+  with room to walk round the foot and get in on one side. A nightstand goes either side
+  (they repeat as a pair, even on the free plan), cushions line the headboard, the rug
+  lies under the lower two-thirds of the bed, a bench sits at the foot when there's a
+  walkway beyond it, and art hangs over the headboard. Chairs take a corner; dressers,
+  wardrobes and desks take the emptiest walls.
+- **Kitchen:** the units form one joined-up run with their backs to the walls, turning a
+  corner when one wall isn't enough. Tall units (fridge, pantry) never stand in front of
+  a window, and the fridge, sink and cooker always get in before any filler cabinet. An
+  island only goes in with 90 cm of walkway all round, and the pendant hangs over it. The
+  runner lies in front of the sink. The hood, wall cabinets and under-cabinet lights hang
+  over the units they serve, on solid wall only.
+
+The free kitchen now gets **fridge, sink base and range**: the base cabinet run and the
+island moved to Pro, so it's still 3 free kitchen items. Ids stay positional; the swap is
+a per-item `t:` tier override in `src/data/items.ts`.
+
+Some fixes apply everywhere:
+- Wall furniture stands with its **back** to the wall. A cabinet run can no longer touch
+  the wall with its short end and stick out like a peninsula.
+- Only counter-height units count as worktops: nothing ends up on top of the fridge, the
+  hob or the sink.
+- Cushions go only on beds.
+
+`npm run test:roomlayout` checks six bedroom and five kitchen shapes on every tier
+(about 7,000 checks per run).
+
 ### 📐 149 design rules
 
 AI Fill follows a built-in interior-design knowledge base — **149 rules** in 9 groups
@@ -187,6 +219,7 @@ roomcraft/
 │   │   ├── geometry.ts        # point-in-polygon, segments, centroid, area
 │   │   ├── grid.ts            # 0.5 m placement grid from the polygon
 │   │   ├── livingplan.ts      # living-room composer: seating group, lamp, corners
+│   │   ├── roomplan.ts        # bedroom and kitchen composers
 │   │   └── placement.ts       # best-fit scoring + AI Fill presets
 │   ├── components/
 │   │   ├── Canvas2D.tsx       # draw / place / pan / zoom canvas

@@ -121,7 +121,7 @@ const world = (fr: Frame, lat: number, dep: number): Vec2 => ({
 });
 
 /** Distance from a point along a direction to the first room edge it meets. */
-function rayToPoly(poly: Vec2[], p: Vec2, dir: Vec2): number {
+export function rayToPoly(poly: Vec2[], p: Vec2, dir: Vec2): number {
   let best = Infinity;
   for (let i = 0; i < poly.length; i++) {
     const a = poly[i];
@@ -572,6 +572,8 @@ export function wallSpots(
   byId: Map<string, FurnItem>,
   item: FurnItem,
   avoid: PlacedItem[] = [],
+  /** Pieces to butt up against (a kitchen run being extended). */
+  join: PlacedItem[] = [],
 ): { x: number; y: number; rot: number; s: number }[] {
   const out: { x: number; y: number; rot: number; s: number }[] = [];
   const tall = item.h >= CLEARANCE.tallItemH;
@@ -594,6 +596,18 @@ export function wallSpots(
       // entrance end of the room is as good a place as any, and steering away
       // from it is what left the first third of long rooms bare.
       if (avoid.length) s += 1.2 * clamp01(Math.min(...avoid.map((o) => Math.hypot(o.x - x, o.y - y))) / 5);
+      if (join.length) {
+        const sz = rotatedSize(item.w, item.d, rot);
+        const touching = join.some((o) => {
+          const of = byId.get(o.itemId)!;
+          const os = rotatedSize(of.w, of.d, o.rot);
+          const gx = Math.abs(o.x - x) - (sz.w + os.w) / 2;
+          const gy = Math.abs(o.y - y) - (sz.d + os.d) / 2;
+          return Math.max(gx, gy) <= 0.06 && Math.min(gx, gy) < 0;
+        });
+        if (!touching) continue; // a run piece only goes where it extends the run
+        s += 2;
+      }
       s += Math.random() * 0.05;
       out.push({ x, y, rot, s });
     }

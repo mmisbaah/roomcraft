@@ -50,6 +50,7 @@ interface Row {
   c?: string;  // base colour override
   a?: string;  // accent colour override
   sp?: Record<string, any>; // 3D variant spec
+  t?: Tier;    // tier override (ids stay positional, so reordering is not an option)
 }
 
 function build(
@@ -77,7 +78,7 @@ function build(
       type,
       kind: r.k,
       style: r.s,
-      tier: tierOf(i),
+      tier: r.t ?? tierOf(i),
       mount,
       w: r.w,
       d: r.d,
@@ -661,10 +662,13 @@ const VAMIRROR = build('vamirror', 'wall', { c: [...METAL, ...WOOD_DARK, ...BRAS
 // actually be stood on them, and total height for appliances.
 const KITCHEN = build('kitchen', 'floor', { c: [...METAL, ...LIGHT, ...WOOD], a: [...WOOD_DARK, ...METAL] }, [
   { n: 'French Door Fridge', k: 'fridge', s: 'Modern', w: 0.9, d: 0.75, h: 1.85, sp: { doors: 'french' } },
-  { n: 'Base Cabinet Run', k: 'basecab', s: 'Shaker', w: 1.8, d: 0.6, h: 0.88, sp: { doors: 3 } },
-  { n: 'Kitchen Island', k: 'island', s: 'Modern', w: 1.8, d: 0.9, h: 0.92, sp: { doors: 2 } },
-  { n: 'Gas Range & Oven', k: 'range', s: 'Professional', w: 0.75, d: 0.65, h: 0.92, sp: { burners: 5 } },
-  { n: 'Sink Base Unit', k: 'sinkbase', s: 'Shaker', w: 0.9, d: 0.6, h: 0.88, sp: { sink: 'under' } },
+  // The free three are the ones a kitchen can't work without: something cold,
+  // somewhere to cook and somewhere to wash up. The cabinet run and the island
+  // take their places on the Pro list (3 free / 5 Pro per category still holds).
+  { n: 'Base Cabinet Run', k: 'basecab', s: 'Shaker', w: 1.8, d: 0.6, h: 0.88, sp: { doors: 3 }, t: 'pro' },
+  { n: 'Kitchen Island', k: 'island', s: 'Modern', w: 1.8, d: 0.9, h: 0.92, sp: { doors: 2 }, t: 'pro' },
+  { n: 'Gas Range & Oven', k: 'range', s: 'Professional', w: 0.75, d: 0.65, h: 0.92, sp: { burners: 5 }, t: 'free' },
+  { n: 'Sink Base Unit', k: 'sinkbase', s: 'Shaker', w: 0.9, d: 0.6, h: 0.88, sp: { sink: 'under' }, t: 'free' },
   { n: 'Tall Pantry Cabinet', k: 'pantry', s: 'Shaker', w: 0.6, d: 0.6, h: 2.1, sp: { doors: 1 } },
   { n: 'Wall Cabinet Double', k: 'wallcab', s: 'Shaker', w: 1.2, d: 0.35, h: 1.5, m: 'wall', sp: { doors: 2 } },
   { n: 'Kitchen Peninsula', k: 'peninsula', s: 'Contemporary', w: 1.6, d: 0.7, h: 0.92, sp: { doors: 1 } },

@@ -117,6 +117,15 @@ export const MIN_FLOOR_GAP = 0.15;
  */
 const RUN_KINDS = new Set([
   'basecab',
+  // Appliances and tall units are fitted into the kitchen run, flush with it.
+  'fridge',
+  'range',
+  'cooktop',
+  'sinkbase',
+  'dishwasher',
+  'pantry',
+  'drawerbank',
+  'recycle',
   'wallcab',
   'pantrycab',
   'pantryshelf',
@@ -181,6 +190,45 @@ export function hugsWall(
   d: number,
 ): boolean {
   return rectGapToPoly(poly, x, y, w, d) <= WALL_FURNITURE_GAP + 1e-9;
+}
+
+/**
+ * Wall furniture stands with its back to the wall — not merely touching one.
+ *
+ * hugsWall only asks whether any side is within the slack of a wall, which let
+ * a 1.8 m cabinet run touch the wall with its short end and stand out into the
+ * kitchen like a peninsula, and let a dresser face sideways along the wall.
+ * Given a placement, this returns the rotation (rot, or rot turned 180°, which
+ * has the same footprint) that puts the piece's back flat against a wall it
+ * touches, or null when only its ends touch. Diagonal walls are accepted as
+ * they are, since every footprint here is axis-aligned.
+ */
+export function backToWall(poly: Vec2[], x: number, y: number, w: number, d: number, rot: number): number | null {
+  const slack = WALL_FURNITURE_GAP + 1e-6;
+  const alongX = Math.round(((rot % 180) + 180) % 180) === 0; // back runs along x
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[i];
+    const b = poly[(i + 1) % poly.length];
+    const horiz = Math.abs(a.y - b.y) < 1e-6;
+    const vert = Math.abs(a.x - b.x) < 1e-6;
+    if (!horiz && !vert) {
+      if (rectGapToPoly([a, b, a], x, y, w, d) <= slack) return rot;
+      continue;
+    }
+    if (horiz && alongX) {
+      // Most of the back has to sit on this wall, not just a corner of it.
+      const over = Math.min(x + w / 2, Math.max(a.x, b.x)) - Math.max(x - w / 2, Math.min(a.x, b.x));
+      if (over < w * 0.6) continue;
+      if (Math.abs(y - d / 2 - a.y) <= slack) return 180; // wall above: face +y
+      if (Math.abs(y + d / 2 - a.y) <= slack) return 0; // wall below: face -y
+    } else if (vert && !alongX) {
+      const over = Math.min(y + d / 2, Math.max(a.y, b.y)) - Math.max(y - d / 2, Math.min(a.y, b.y));
+      if (over < d * 0.6) continue;
+      if (Math.abs(x - w / 2 - a.x) <= slack) return 90; // wall to the left: face +x
+      if (Math.abs(x + w / 2 - a.x) <= slack) return 270; // wall to the right: face -x
+    }
+  }
+  return null;
 }
 
 /**
@@ -249,7 +297,14 @@ export function supportTop(f: FurnItem): number | null {
   if (f.mount !== 'floor') return null;
   // Counters, islands and peninsulas are worktops — a fruit bowl or a lamp has
   // to be able to stand on them, the same way it does on a table.
-  if (f.type === 'kitchen' || f.type === 'dining') return f.h || 0.9;
+  // Counter height only: a 1.85 m fridge or a china cabinet is not a worktop
+  // (it had a pot plant stood on top of the fridge), and nothing is set down
+  // on the hob or in the sink.
+  if (f.type === 'kitchen' || f.type === 'dining') {
+    if (['range', 'cooktop', 'sinkbase', 'dishwasher'].includes(f.kind)) return null;
+    const h = f.h || 0.9;
+    return h <= 1.1 ? h : null;
+  }
   if (f.type === 'tables') return f.h || f.spec.h || 0.75;
   if (f.type === 'vanity') return f.h; // countertop — soaps & succulents sit here
   if (f.type === 'storage') {
@@ -765,6 +820,9 @@ function findSurfaceSpot(
     if (top == null) continue;
     // Nothing stands on seating, not even a cushion.
     if (f.type === 'seating') continue;
+    // Cushions and throws belong on the bed, not on a dresser or a nightstand.
+    const soft = item.type === 'textiles';
+    if (soft && f.type !== 'beds') continue;
     const used = items.filter((o) => {
       if (o.uid === it.uid) return false;
       const of = byId.get(o.itemId);
@@ -780,11 +838,16 @@ function findSurfaceSpot(
     // things demanding attention, while one is an accessory. More than one on
     // the same piece stops it reading as sheltered placement and starts
     // reading as stacking.
-    if (used >= 1) continue;
+    if (used >= (soft ? 3 : 1)) continue;
     const maxX = Math.max(0, f.w / 2 - item.w / 2 - 0.03);
     const maxY = Math.max(0, f.d / 2 - item.d / 2 - 0.03);
-    for (let k = used; k < used + SPREAD.length; k++) {
-      const [ox, oy] = SPREAD[k % SPREAD.length];
+    // Cushions line up along the headboard, side by side; the general spread
+    // offsets are 26 cm apart, closer than a cushion is wide.
+    const head = f.d / 2 - item.d / 2 - 0.12;
+    const slots: [number, number][] =
+      soft && f.type === 'beds' ? [[0, head], [-(item.w + 0.04), head], [item.w + 0.04, head]] : SPREAD;
+    for (let k = used; k < used + slots.length; k++) {
+      const [ox, oy] = slots[k % slots.length];
       const cx = Math.min(Math.max(ox, -maxX), maxX);
       const cy = Math.min(Math.max(oy, -maxY), maxY);
       const r = (it.rot * Math.PI) / 180;
@@ -893,7 +956,12 @@ function findFloorSpot(
         // Rule 2 — casegoods (Storage & Casegoods, Kitchen, Closet &
         // Dressing) belong against a wall, not parked free in the room. Done
         // pre-score so no candidate that fails this can still win.
-        if (wantsWall(item) && !hugsWall(poly, x, y, w, d)) continue;
+        let face = rot;
+        if (wantsWall(item)) {
+          const b = backToWall(poly, x, y, w, d, rot);
+          if (b == null) continue;
+          face = b;
+        }
         // Rule — nothing may crowd a seat's face: the 2 ft in front of any
         // seating must stay clear.
         if (!seatFrontClear(items, byId, x, y, w, d, undefined, item.type)) continue;
@@ -926,7 +994,7 @@ function findFloorSpot(
         s += Math.random() * 0.04;
         if (s > bestScore) {
           bestScore = s;
-          best = { x, y, rot };
+          best = { x, y, rot: face };
         }
       }
     }
@@ -1259,7 +1327,7 @@ export function clearOfItems(
   // a loveseat across the coffee table from the sofa, back to the room, is how
   // a group is meant to be arranged once the room is big enough to walk round it.
   const floats = !!opts?.floatSeating && item.type === 'seating';
-  if (wantsWall(item) && !floats && !hugsWall(poly, x, y, w, d)) return false;
+  if (wantsWall(item) && !floats && backToWall(poly, x, y, w, d, rot) !== normDeg(rot)) return false;
   if (!seatFrontClear(items, byId, x, y, w, d, excludeUid, item.type)) return false;
   for (const o of items) {
     if (o.uid === excludeUid) continue;
@@ -1314,7 +1382,7 @@ export function refineLayout(
   seatChairAtDesk(grid, poly, items, byId);
   centerPendantOverTable(poly, items, byId);
   flankBedNightstands(grid, poly, items, byId, bed);
-  hangArtOverSofa(poly, items, byId, edges, sofa);
+  hangArtOverSofa(poly, items, byId, edges, sofa ?? bed);
   if (!composed) anchorRug(grid, poly, items, byId, sofa, bed);
 
   // Bathroom geometry — fixtures hug their wall, the toilet gets its side and
@@ -1943,6 +2011,18 @@ function hangArtOverSofa(
   if (!art) return;
   const af = byId.get(art.itemId);
   if (!af) return;
+  // Measured from the middle of the piece's back — the sofa back or the
+  // headboard — so the wall chosen is the one it stands against, not whichever
+  // wall happens to be nearest its centre.
+  {
+    const sf = byId.get(sofa.itemId);
+    if (sf) {
+      const sz = rotatedSize(sf.w, sf.d, sofa.rot);
+      const fd = frontDir(sofa.rot);
+      const half = (Math.abs(fd.x) * sz.w + Math.abs(fd.y) * sz.d) / 2;
+      sofa = { ...sofa, x: sofa.x - fd.x * half, y: sofa.y - fd.y * half };
+    }
+  }
   const cands = edges
     .map((e) => ({ e, d: distPointSeg(sofa, e.a, e.b) }))
     .filter((c) => c.e.kind === 'wall' && c.d <= 1.6)
@@ -2245,6 +2325,8 @@ export const REPEAT_EXEMPT = new Set([
   // Paired decor.
   'pillow',
   'sconce',
+  // A bed has a nightstand either side; one alone reads as a missing piece.
+  'nightstand',
 ]);
 
 /**

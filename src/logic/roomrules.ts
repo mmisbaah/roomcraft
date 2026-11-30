@@ -23,6 +23,8 @@ const TABLE_KINDS = new Set(['dining', 'round', 'oval', 'trestle', 'bar', 'banqu
 /** Storage that reads as a cabinet or cupboard, which rule 6 governs. */
 const CABINET_KINDS = new Set([
   'cabinet',
+  // A bedside cabinet: rule 5 lets cabinets repeat, and a bed wants one each side.
+  'nightstand',
   'credenza',
   'sideboard',
   'buffet',
@@ -429,7 +431,8 @@ export function cabinetsOnClearWall(
 ): void {
   const cabinets = items.filter((i) => {
     const f = byId.get(i.itemId);
-    return f && isCabinet(f) && f.mount === 'floor';
+    // Nightstands are cabinets for rule 5, but their wall is the bed's.
+    return f && isCabinet(f) && f.kind !== 'nightstand' && f.mount === 'floor';
   });
   if (!cabinets.length) return;
 
