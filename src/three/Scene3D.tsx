@@ -1,7 +1,7 @@
 // 3D room view: floor, walls (with windows & doors), furniture, orbit camera.
 
-import { Suspense, useEffect, useMemo } from 'react';
-import { EquirectangularReflectionMapping, Fog, RepeatWrapping, SRGBColorSpace, NoColorSpace, Shape, Texture, TextureLoader, Vector3 } from 'three';
+import { Suspense, useEffect, useMemo, useRef } from 'react';
+import { EquirectangularReflectionMapping, Fog, MOUSE, RepeatWrapping, SRGBColorSpace, NoColorSpace, Shape, Texture, TextureLoader, TOUCH, Vector3 } from 'three';
 import { Canvas, useThree } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei';
 import type { EdgeKind, Room, Vec2 } from '../types';
@@ -234,6 +234,9 @@ export default function Scene3D() {
   const select = useStore((s) => s.select);
   const tryMove = useStore((s) => s.tryMove);
   const tryMoveRaw = useStore((s) => s.tryMoveRaw);
+  const pan3d = useVisualPrefs((s) => s.pan3d);
+  const setPan3d = useVisualPrefs((s) => s.setPan3d);
+  const controlsRef = useRef<(() => any) | null>(null);
 
   // Keyboard: arrows/WASD nudge the selection, R rotates, Del removes —
   // the same shortcuts as the 2D view (which unmounts while 3D is shown).
@@ -275,6 +278,26 @@ export default function Scene3D() {
           KeyD: () => worldTo2D(right.x, right.z),
         });
         if (handled) return;
+
+        // Nothing selected: the arrow keys (and WASD) move the map instead.
+        const controls = controlsRef.current?.();
+        const step: Record<string, [number, number]> = {
+          ArrowUp: [0, 1], KeyW: [0, 1], ArrowDown: [0, -1], KeyS: [0, -1],
+          ArrowLeft: [-1, 0], KeyA: [-1, 0], ArrowRight: [1, 0], KeyD: [1, 0],
+        };
+        const dir = step[e.code] ?? step[e.key];
+        if (controls && dir && !useStore.getState().selected && !e.metaKey && !e.ctrlKey && !e.altKey) {
+          e.preventDefault();
+          const k = e.shiftKey ? 1.5 : 0.5;
+          const mx = (right.x * dir[0] + fwd.x * dir[1]) * k;
+          const mz = (right.z * dir[0] + fwd.z * dir[1]) * k;
+          controls.target.x += mx;
+          controls.target.z += mz;
+          cam.position.x += mx;
+          cam.position.z += mz;
+          controls.update();
+          return;
+        }
       }
 
       objectHotkey(e);
@@ -302,6 +325,7 @@ export default function Scene3D() {
         scene.fog = new Fog('#e9edf4', 55, 190);
         // Debug/verification hook: allows a manual render when rAF is throttled.
         (window as any).__rcDebug = { gl, scene, camera, controls: () => get().controls };
+        controlsRef.current = () => get().controls;
         // Store camera ref for camera-relative movement
         camera3DRef.current = camera;
       }}
@@ -360,8 +384,22 @@ export default function Scene3D() {
         minDistance={2}
         maxDistance={40}
         maxPolarAngle={Math.PI * 0.47}
+        // Pan slides along the floor, like moving a map — not up into the sky.
+        screenSpacePanning={false}
+        // Rotate mode: drag orbits, right-drag / Shift-drag / two fingers pan.
+        // Pan mode swaps them: drag (or one finger) moves the map.
+        mouseButtons={pan3d ? { LEFT: MOUSE.PAN, MIDDLE: MOUSE.DOLLY, RIGHT: MOUSE.ROTATE } : { LEFT: MOUSE.ROTATE, MIDDLE: MOUSE.DOLLY, RIGHT: MOUSE.PAN }}
+        touches={pan3d ? { ONE: TOUCH.PAN, TWO: TOUCH.DOLLY_ROTATE } : { ONE: TOUCH.ROTATE, TWO: TOUCH.DOLLY_PAN }}
       />
     </Canvas>
+    <div className="nav3d" role="group" aria-label="3D navigation">
+      <button className={pan3d ? '' : 'on'} onClick={() => setPan3d(false)} title="Drag to rotate (right-drag or Shift-drag pans)">
+        🔄 Rotate
+      </button>
+      <button className={pan3d ? 'on' : ''} onClick={() => setPan3d(true)} title="Drag to move the map (right-drag rotates)">
+        ✋ Pan
+      </button>
+    </div>
     <FinishesPanel />
     </div>
   );

@@ -12,7 +12,10 @@ interface Prefs {
   modelsOn: boolean;
   floor: FloorFinish;
   wall: WallFinish;
+  /** 3D view: a plain drag pans the map (true) or orbits the camera (false). */
+  pan3d: boolean;
   setPlanSymbols: (v: boolean) => void;
+  setPan3d: (v: boolean) => void;
   setModelsOn: (v: boolean) => void;
   setFloor: (f: FloorFinish) => void;
   setWall: (w: WallFinish) => void;
@@ -41,9 +44,9 @@ const saved = load();
 
 export const useVisualPrefs = create<Prefs>((set, get) => {
   const persist = () => {
-    const { planSymbols, floor, wall } = get();
+    const { planSymbols, floor, wall, pan3d } = get();
     try {
-      localStorage.setItem(KEY, JSON.stringify({ planSymbols, floor, wall }));
+      localStorage.setItem(KEY, JSON.stringify({ planSymbols, floor, wall, pan3d }));
     } catch {
       /* storage unavailable: preferences just won't persist */
     }
@@ -53,9 +56,11 @@ export const useVisualPrefs = create<Prefs>((set, get) => {
     modelsOn: MODELS_ENABLED,
     floor: (saved.floor as FloorFinish) ?? 'plain',
     wall: (saved.wall as WallFinish) ?? 'plain',
+    pan3d: saved.pan3d ?? false,
     setPlanSymbols: (v) => { set({ planSymbols: v }); persist(); },
     setModelsOn: (v) => set({ modelsOn: v }),
     setFloor: (f) => { set({ floor: f }); persist(); },
+    setPan3d: (v) => { set({ pan3d: v }); persist(); },
     setWall: (w) => { set({ wall: w }); persist(); },
   };
 });
