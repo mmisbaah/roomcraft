@@ -1,8 +1,8 @@
 // 3D room view: floor, walls (with windows & doors), furniture, orbit camera.
 
 import { Suspense, useEffect, useMemo } from 'react';
-import { Fog, Shape, Vector3 } from 'three';
-import { Canvas } from '@react-three/fiber';
+import { EquirectangularReflectionMapping, Fog, RepeatWrapping, SRGBColorSpace, NoColorSpace, Shape, Texture, TextureLoader, Vector3 } from 'three';
+import { Canvas, useThree } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei';
 import type { EdgeKind, Room, Vec2 } from '../types';
 import { polyArea, polyCentroid } from '../logic/geometry';
@@ -10,9 +10,107 @@ import { objectHotkey } from '../logic/hotkeys';
 import { useStore } from '../store';
 import { content3DRef, camera3DRef } from '../refs';
 import { Furniture, CEIL_H } from './Furniture';
+import { useVisualPrefs, type FloorFinish, type WallFinish } from '../lib/visualPrefs';
 
 const WALL_H = CEIL_H;
 const WALL_T = 0.12;
+
+const BASE = (import.meta as any).env?.BASE_URL ?? './';
+const finishLoader = new TextureLoader();
+const finishCache = new Map<string, Texture>();
+
+/** A finish texture with its own repeat (the image itself is shared). */
+function finishTex(name: string, srgb: boolean, rx: number, ry: number): Texture {
+  let base = finishCache.get(name);
+  if (!base) {
+    base = finishLoader.load(`${BASE}textures/${name}.webp`);
+    base.colorSpace = srgb ? SRGBColorSpace : NoColorSpace;
+    finishCache.set(name, base);
+  }
+  const t = base.clone();
+  t.wrapS = t.wrapT = RepeatWrapping;
+  t.repeat.set(rx, ry);
+  t.needsUpdate = true;
+  return t;
+}
+
+const FLOOR_TEX: Record<Exclude<FloorFinish, 'plain'>, string> = { oak: 'floor_oak', tile: 'floor_tile', concrete: 'floor_concrete' };
+const WALL_TEX: Record<Exclude<WallFinish, 'plain'>, string> = { plaster: 'wall_plaster', brick: 'wall_brick' };
+
+/** Wall material: plain paint, or the chosen finish tiled to the block's size. */
+function WallMaterial({ w, h, color = '#f3efe8' }: { w: number; h: number; color?: string }) {
+  const wall = useVisualPrefs((s) => s.wall);
+  const maps = useMemo(() => {
+    if (wall === 'plain') return null;
+    const n = WALL_TEX[wall];
+    const tile = wall === 'brick' ? 1.2 : 2.0;
+    return { map: finishTex(n, true, w / tile, h / tile), normal: finishTex(`${n}_n`, false, w / tile, h / tile) };
+  }, [wall, w, h]);
+  if (!maps) return <meshStandardMaterial color={color} roughness={0.92} />;
+  return <meshStandardMaterial map={maps.map} normalMap={maps.normal} roughness={0.9} />;
+}
+
+/** Soft studio environment (rendered in Blender) for reflections and fill light. */
+function StudioEnvironment() {
+  const { scene } = useThree();
+  useEffect(() => {
+    let alive = true;
+    const t = finishLoader.load(
+      `${BASE}env/studio.webp`,
+      (tex) => {
+        if (!alive) return;
+        tex.mapping = EquirectangularReflectionMapping;
+        tex.colorSpace = SRGBColorSpace;
+        scene.environment = tex;
+        (scene as any).environmentIntensity = 0.55;
+      },
+      undefined,
+      () => { /* optional: the room is still lit by the lights below */ },
+    );
+    return () => {
+      alive = false;
+      if (scene.environment === t) scene.environment = null;
+      t.dispose();
+    };
+  }, [scene]);
+  return null;
+}
+
+/** Floor & wall finishes (Pro). */
+function FinishesPanel() {
+  const tier = useStore((s) => s.tier);
+  const setUpgradeOpen = useStore((s) => s.setUpgradeOpen);
+  const floor = useVisualPrefs((s) => s.floor);
+  const wall = useVisualPrefs((s) => s.wall);
+  const setFloor = useVisualPrefs((s) => s.setFloor);
+  const setWall = useVisualPrefs((s) => s.setWall);
+  const pro = tier !== 'free';
+  const gate = (apply: () => void, plain: boolean) => {
+    if (plain || pro) apply();
+    else setUpgradeOpen(true);
+  };
+  return (
+    <div className="finishes-panel" aria-label="Room finishes">
+      <label>
+        Floor{!pro && <i className="pill pill-pro">Pro</i>}
+        <select value={floor} onChange={(e) => { const v = e.target.value as FloorFinish; gate(() => setFloor(v), v === 'plain'); }}>
+          <option value="plain">Plain</option>
+          <option value="oak">Oak planks</option>
+          <option value="tile">Ceramic tile</option>
+          <option value="concrete">Polished concrete</option>
+        </select>
+      </label>
+      <label>
+        Walls{!pro && <i className="pill pill-pro">Pro</i>}
+        <select value={wall} onChange={(e) => { const v = e.target.value as WallFinish; gate(() => setWall(v), v === 'plain'); }}>
+          <option value="plain">Paint</option>
+          <option value="plaster">Limewash plaster</option>
+          <option value="brick">Exposed brick</option>
+        </select>
+      </label>
+    </div>
+  );
+}
 
 function WallSegment({
   a,
@@ -38,14 +136,14 @@ function WallSegment({
       {kind === 'wall' && (
         <mesh position={[0, WALL_H / 2, 0]} castShadow receiveShadow>
           <boxGeometry args={[len, WALL_H, WALL_T]} />
-          <meshStandardMaterial color="#f3efe8" roughness={0.92} />
+          <WallMaterial w={len} h={WALL_H} />
         </mesh>
       )}
       {kind === 'window' && (
         <>
           <mesh position={[0, 0.45, 0]} castShadow receiveShadow>
             <boxGeometry args={[len, 0.9, WALL_T]} />
-            <meshStandardMaterial color="#f3efe8" roughness={0.92} />
+            <WallMaterial w={len} h={0.9} />
           </mesh>
           <mesh position={[0, 1.5, 0]} castShadow>
             <boxGeometry args={[len, 1.2, 0.03]} />
@@ -53,7 +151,7 @@ function WallSegment({
           </mesh>
           <mesh position={[0, 2.4, 0]} castShadow receiveShadow>
             <boxGeometry args={[len, 0.6, WALL_T]} />
-            <meshStandardMaterial color="#f3efe8" roughness={0.92} />
+            <WallMaterial w={len} h={0.6} />
           </mesh>
           {/* sill */}
           <mesh position={[0, 0.93, 0]} receiveShadow>
@@ -66,7 +164,7 @@ function WallSegment({
         <>
           <mesh position={[0, 2.4, 0]} castShadow receiveShadow>
             <boxGeometry args={[len, 0.6, WALL_T]} />
-            <meshStandardMaterial color="#f3efe8" roughness={0.92} />
+            <WallMaterial w={len} h={0.6} />
           </mesh>
           {/* jambs */}
           {[-1, 1].map((s) => (
@@ -92,10 +190,21 @@ function Floor({ room }: { room: Vec2[] }) {
     return s;
   }, [room]);
 
+  const finish = useVisualPrefs((st) => st.floor);
+  const maps = useMemo(() => {
+    if (finish === 'plain') return null;
+    const n = FLOOR_TEX[finish];
+    // shape UVs are in metres; one texture tile covers 2 m
+    return { map: finishTex(n, true, 0.5, 0.5), normal: finishTex(`${n}_n`, false, 0.5, 0.5) };
+  }, [finish]);
   return (
     <mesh rotation={[-Math.PI / 2, 0, 0]} receiveShadow>
       <shapeGeometry args={[shape]} />
-      <meshStandardMaterial color="#e9e2d5" roughness={0.95} />
+      {maps ? (
+        <meshStandardMaterial map={maps.map} normalMap={maps.normal} roughness={finish === 'concrete' ? 0.55 : 0.8} />
+      ) : (
+        <meshStandardMaterial color="#e9e2d5" roughness={0.95} />
+      )}
     </mesh>
   );
 }
@@ -180,23 +289,25 @@ export default function Scene3D() {
   const target: [number, number, number] = [c.x, 0, -c.y];
 
   return (
+    <div className="scene3d-wrap">
     <Canvas
       shadows
       className="scene3d"
       dpr={[1, 2]}
       gl={{ preserveDrawingBuffer: true, antialias: true }}
       camera={{ position: [c.x + 6.5, 7, -c.y + 8.5], fov: 42, near: 0.1, far: 500 }}
-      onCreated={({ gl, scene, camera }) => {
+      onCreated={({ gl, scene, camera, get }) => {
         gl.setClearColor('#e9edf4');
         // Ground fades into the sky so the plane's edge is never visible.
         scene.fog = new Fog('#e9edf4', 55, 190);
         // Debug/verification hook: allows a manual render when rAF is throttled.
-        (window as any).__rcDebug = { gl, scene, camera };
+        (window as any).__rcDebug = { gl, scene, camera, controls: () => get().controls };
         // Store camera ref for camera-relative movement
         camera3DRef.current = camera;
       }}
     >
-      <hemisphereLight args={['#ffffff', '#b9c2d0', 0.75]} />
+      <hemisphereLight args={['#ffffff', '#b9c2d0', 0.5]} />
+      <StudioEnvironment />
       <directionalLight
         position={[9, 14, 6]}
         intensity={1.7}
@@ -251,5 +362,7 @@ export default function Scene3D() {
         maxPolarAngle={Math.PI * 0.47}
       />
     </Canvas>
+    <FinishesPanel />
+    </div>
   );
 }

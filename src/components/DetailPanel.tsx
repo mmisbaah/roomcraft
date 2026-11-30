@@ -7,7 +7,7 @@ import { polyArea } from '../logic/geometry';
 import { ROOM_KIND_ORDER, ROOM_LABEL, roomTitle } from '../logic/placement';
 import { MOUNT_LABEL, TYPE_LABEL } from '../types';
 import type { RoomKind } from '../types';
-import ItemThumb from './ItemThumb';
+import SpriteThumb from './SpriteThumb';
 
 /**
  * Name the active room and pick what it is used for. The type is not just a
@@ -93,7 +93,7 @@ export default function DetailPanel() {
         <div className="detail-card">
           <div className="detail-title">
             <span className="swatch lg">
-              <ItemThumb item={{ ...item, color: item.colors[placed.colorIdx] ?? item.color }} />
+              <SpriteThumb item={item} colorIdx={placed.colorIdx} />
             </span>
             <div>
               <h3>{item.name}</h3>
@@ -143,6 +143,23 @@ export default function DetailPanel() {
                 );
               })}
             </div>
+          </div>
+          {/* rendered previews of every colourway (2 and 3 are Max-only) */}
+          <div className="colourway-previews" aria-label="Colourway previews">
+            {item.colors.map((c, idx) => {
+              const locked = idx > 0 && tier !== 'max';
+              return (
+                <button
+                  key={'pv' + c + idx}
+                  className={`colourway-preview swatch ${placed.colorIdx === idx ? 'active' : ''}`}
+                  onClick={() => setColorIdx(placed.uid, idx)}
+                  title={locked ? 'Colour swaps are a Max feature' : `Colour ${idx + 1}`}
+                >
+                  <SpriteThumb item={item} colorIdx={idx} />
+                  {locked && <span className="lock">🔒</span>}
+                </button>
+              );
+            })}
           </div>
 
           <div className="nudge-pad" role="group" aria-label="Move selected item">

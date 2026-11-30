@@ -24,7 +24,14 @@
     "electron:build": "vite build && electron-builder",
     "verify:electron": "node verify-electron.cjs && node test-index-resolve.cjs",
     "icon": "node make-icon.cjs",
-    "dist": "npm run electron:build"
+    "dist": "npm run electron:build",
+    "export:items": "esbuild scripts/export-items.ts --bundle --platform=node --format=cjs --outfile=scripts/.export-items.cjs --log-level=error && node scripts/.export-items.cjs",
+    "extract:parts": "node scripts/furniture/extract.cjs",
+    "textures": "python3 scripts/furniture/textures.py",
+    "build:models": "npm run export:items && npm run extract:parts && python3 scripts/furniture/build.py && python3 scripts/furniture/finalize.py && node scripts/furniture/optimize.mjs",
+    "verify:models": "node scripts/furniture/optimize.mjs --audit-only",
+    "test:assets": "node scripts/furniture/e2e.cjs scripts/furniture/out/e2e",
+    "marketing": "python3 scripts/furniture/render_marketing.py && node make-icon.cjs"
   },
   "dependencies": {
     "@react-three/drei": "^10.7.9",
@@ -36,6 +43,9 @@
     "zustand": "^5.0.15"
   },
   "devDependencies": {
+    "@gltf-transform/core": "^4.5.1",
+    "@gltf-transform/extensions": "^4.5.1",
+    "@gltf-transform/functions": "^4.5.1",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
     "@vitejs/plugin-react": "^6.1.1",
@@ -43,6 +53,7 @@
     "electron": "38.1.0",
     "electron-builder": "^26.0.0",
     "esbuild": "^0.28.2",
+    "meshoptimizer": "^0.22.0",
     "typescript": "^5.9.0",
     "vite": "^8.3.1",
     "wait-on": "^8.0.1"
@@ -50,7 +61,7 @@
   "build": {
     "appId": "com.roomcraft.app",
     "productName": "RoomCraft",
-    "copyright": "Copyright © 2026 RoomCraft",
+    "copyright": "Copyright \u00a9 2026 RoomCraft",
     "directories": {
       "output": "dist-electron",
       "buildResources": "assets"
@@ -66,7 +77,9 @@
       "target": [
         {
           "target": "portable",
-          "arch": ["x64"]
+          "arch": [
+            "x64"
+          ]
         }
       ],
       "icon": "assets/icon.png"
@@ -81,4 +94,3 @@
     }
   }
 }
-

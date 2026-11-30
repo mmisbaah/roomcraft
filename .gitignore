@@ -6,3 +6,9 @@ dist/
 dist-electron/probe-*.cjs
 measure-density.cjs
 dist-electron/
+
+# Blender pipeline scratch output (renders, raw GLBs, audit, e2e screenshots)
+scripts/furniture/out/
+scripts/.export-items.cjs
+scripts/__pycache__/
+scripts/furniture/__pycache__/

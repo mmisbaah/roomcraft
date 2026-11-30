@@ -14,6 +14,7 @@ import type { FurnItem, PlacedItem } from '../types';
 import { ITEM_INDEX } from '../data/items';
 import { supportAt } from '../logic/placement';
 import { useStore } from '../store';
+import { ModelOrFallback } from './models';
 
 /** Ceiling height of the 3D room (kept in sync with Scene3D's walls). */
 export const CEIL_H = 2.7;
@@ -75,7 +76,9 @@ function cyl(
   open?: boolean,
 ) {
   // Callers may pass just the radius for a disc (height 0 is meaningless).
-  const a = (args.length === 2 ? [args[0], args[1], 0.001, args[1]] : args) as [
+  // (The 2-arg form used to pass args[1], a radius, as the segment count:
+  // three.js produced NaN positions and those discs never rendered.)
+  const a = (args.length === 2 ? [args[0], args[1], 0.001, 24] : args) as [
     number,
     number,
     number,
@@ -3668,7 +3671,8 @@ function Door({ f }: { f: FurnItem }) {
   return <group>{parts}</group>;
 }
 
-export function FurnitureBody({ item }: { item: FurnItem }) {
+/** The original procedural geometry, built from the item spec in code. */
+export function PrimitiveBody({ item }: { item: FurnItem }) {
   switch (item.type) {
     case 'seating':
       return ['sofa', 'sectional', 'loveseat', 'daybed'].includes(item.kind) ? (
@@ -3737,6 +3741,14 @@ export function FurnitureBody({ item }: { item: FurnItem }) {
     default:
       return null;
   }
+}
+
+/**
+ * What the app renders for a piece: the Blender model (public/models) once it
+ * has loaded, with the procedural geometry above as the loading/error fallback.
+ */
+export function FurnitureBody({ item }: { item: FurnItem }) {
+  return <ModelOrFallback item={item} fallback={<PrimitiveBody item={item} />} />;
 }
 
 /** Invisible raycast target sized to the piece for each mount. */

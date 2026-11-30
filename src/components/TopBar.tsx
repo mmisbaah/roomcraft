@@ -3,6 +3,7 @@
 import { selectActiveRoom, useStore } from '../store';
 import { ROOM_KIND_ORDER, ROOM_LABEL, roomTitle } from '../logic/placement';
 import { exportGLB, exportPNG } from '../lib/exporters';
+import { useVisualPrefs } from '../lib/visualPrefs';
 import RulesModal from './RulesModal';
 import type { RoomKind, ViewMode } from '../types';
 
@@ -62,6 +63,9 @@ export default function TopBar() {
     else toastMsg('GLB model downloaded ✓');
   };
 
+  const planSymbols = useVisualPrefs((s) => s.planSymbols);
+  const setPlanSymbols = useVisualPrefs((s) => s.setPlanSymbols);
+
   return (
     <header className="topbar">
       <div className="brand" onClick={() => useStore.setState({ welcomeOpen: true })} title="About RoomCraft">
@@ -85,6 +89,15 @@ export default function TopBar() {
       </nav>
 
       <div className="topbar-actions">
+        {mode !== '3d' && (
+          <button
+            className={`btn ghost ${planSymbols ? 'active' : ''}`}
+            onClick={() => setPlanSymbols(!planSymbols)}
+            title="Presentation plan symbols: rendered top-down views of each piece (also used in PNG export)"
+          >
+            🖼 Plan symbols
+          </button>
+        )}
         {mode !== '3d' && (
           <>
             <button

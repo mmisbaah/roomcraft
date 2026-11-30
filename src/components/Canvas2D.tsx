@@ -1,6 +1,8 @@
 // 2D floorplan canvas: draw walls, place furniture, drag to fine-tune.
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { getPlanSymbol, usePlanSymbolsVersion } from '../lib/planSymbols';
+import { useVisualPrefs } from '../lib/visualPrefs';
 import { canvas2DRef } from '../refs';
 import { useStore } from '../store';
 import { snapWallPoint } from '../logic/wallsnap';
@@ -170,10 +172,15 @@ export default function Canvas2D() {
   const wallSnap = useStore((s) => s.wallSnap);
 
   // ---------------------------------------------------------------- drawing
+  // presentation plan symbols: redraw when toggled or when a sheet arrives
+  const planSymbols = useVisualPrefs((s) => s.planSymbols);
+  const symVersion = usePlanSymbolsVersion();
+
   const draw = useCallback(() => {
     const cv = canvas2DRef.current;
     if (!cv) return;
     const st = useStore.getState();
+    const planSymbolsOn = useVisualPrefs.getState().planSymbols;
     const ctx = cv.getContext('2d');
     if (!ctx) return;
 
@@ -388,6 +395,22 @@ export default function Canvas2D() {
         continue;
       }
 
+      // Presentation mode: a Blender-rendered top-down symbol replaces the vector
+      // shape, back edge at the top just like the strip below. Falls through to
+      // the vector drawing while the sheet loads or if it is unavailable.
+      const sym = planSymbolsOn ? getPlanSymbol(f) : null;
+      vector: {
+      if (sym) {
+        if (!isCeil) {
+          ctx.shadowColor = 'rgba(30, 40, 70, 0.18)';
+          ctx.shadowBlur = 8;
+          ctx.shadowOffsetY = 3;
+        }
+        ctx.drawImage(sym.img, sym.x, sym.y, sym.w, sym.h, -rw / 2, -rd / 2, rw, rd);
+        ctx.shadowColor = 'transparent';
+        ctx.globalAlpha = 1;
+        break vector;
+      }
       // shadow (skipped for ceiling pieces — they read as a dashed plan symbol)
       if (!isCeil) {
         ctx.shadowColor = 'rgba(30, 40, 70, 0.18)';
@@ -504,6 +527,8 @@ export default function Canvas2D() {
         if (label.length > maxChars) label = label.slice(0, maxChars - 1) + '…';
         ctx.fillText(label, 0, f.mount === 'wall' ? strip * 0.4 + 2 : rd / 2 - Math.max(12, scale * 0.22));
       }
+
+      } // end vector
 
       // selection
       if (st.selected === it.uid) {
@@ -829,7 +854,7 @@ export default function Canvas2D() {
   // frozen at the moment the user is trying to aim it.
   useEffect(() => {
     draw();
-  }, [draw, rooms, activeRoomId, draft, items, selected, grid, mode, edgeEdit, walls, wallBuild, wallDraft, wallGrab, wallSnap]);
+  }, [draw, rooms, activeRoomId, draft, items, selected, grid, mode, edgeEdit, walls, wallBuild, wallDraft, wallGrab, wallSnap, planSymbols, symVersion]);
 
   // reset view when a new room appears
   useEffect(() => {

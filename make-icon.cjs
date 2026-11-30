@@ -4,6 +4,16 @@ const fs = require('fs');
 const path = require('path');
 const zlib = require('zlib');
 
+// Preferred source: the Cycles render made by scripts/furniture/render_marketing.py
+// (an armchair and a glowing lamp on the RoomCraft tile). The hand-drawn mark
+// below is the fallback when that render has not been produced.
+const CYCLES = path.join(__dirname, 'assets', 'icon-cycles.png');
+if (fs.existsSync(CYCLES) && !process.argv.includes('--draw')) {
+  fs.copyFileSync(CYCLES, path.join(__dirname, 'assets', 'icon.png'));
+  console.log('assets/icon.png <- assets/icon-cycles.png (Cycles render, 512x512)');
+  process.exit(0);
+}
+
 const W = 256;
 const H = 256;
 

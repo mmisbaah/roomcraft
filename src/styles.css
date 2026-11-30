@@ -1148,3 +1148,65 @@ kbd {
     justify-content: flex-start;
   }
 }
+
+/* ---- Blender assets: sprite thumbnails, colourway previews, finishes ---- */
+.sprite-thumb {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background-repeat: no-repeat;
+}
+.sprite-thumb.locked {
+  filter: grayscale(0.55) opacity(0.85);
+}
+.colourway-previews {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+  margin: 8px 0 4px;
+}
+.colourway-preview {
+  padding: 0;
+  border: 2px solid transparent;
+  cursor: pointer;
+}
+.colourway-preview.active {
+  border-color: #4f6df5;
+}
+.colourway-preview .lock {
+  position: absolute;
+  right: 4px;
+  top: 3px;
+  font-size: 12px;
+}
+.scene3d-wrap {
+  position: relative;
+  width: 100%;
+  height: 100%;
+}
+.finishes-panel {
+  position: absolute;
+  left: 12px;
+  bottom: 12px;
+  display: flex;
+  gap: 10px;
+  background: rgba(255, 255, 255, 0.94);
+  border: 1px solid var(--line, #e2e6ee);
+  border-radius: 12px;
+  padding: 8px 10px;
+  font-size: 12px;
+  box-shadow: 0 6px 20px rgba(20, 30, 60, 0.12);
+}
+.finishes-panel label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+}
+.finishes-panel select {
+  font: inherit;
+  padding: 3px 6px;
+  border-radius: 8px;
+  border: 1px solid #d5dbe6;
+  background: #fff;
+}

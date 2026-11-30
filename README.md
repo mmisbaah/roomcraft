@@ -2,13 +2,15 @@
 
 A DIY-interior-design app for homeowners: sketch your room, hit **AI Fill**, and watch it
 populate with best-fit furniture — then explore the result in **2D and 3D**, swap items
-from a 460-piece library (23 categories, four mount types: floor / wall / ceiling /
-surface), and export **PNG** floorplans or **GLB** 3D models.
+from a 660-piece library (33 categories × 20, five mount types: floor / wall / ceiling /
+surface / opening), and export **PNG** floorplans or **GLB** 3D models. Every piece has a
+Blender-built 3D model, rendered library thumbnails for all three colourways, and a
+top-down plan symbol.
 
 ```
-Free plan   →  3 items per category   (51 total = 3 × 17, selectable)
-Pro  $4.99  →  8 items per category   (136 total = 3 free + 5 paid per category)
-Max  $9.99  → 20 items per category   (460 total, full library + colourways)
+Free plan   →  3 items per category   (99 total = 3 × 33)
+Pro  $4.99  →  8 items per category   (264 total) + textured floor & wall finishes
+Max  $9.99  → 20 items per category   (660 total, full library + all 3 colourways)
 ```
 
 ---
@@ -42,17 +44,75 @@ an L-shaped living room → switch to the **🧊 3D** tab → drag pieces around
 | **2b. Build walls** | Toggle **🧱 Build walls** and click anywhere on the ground to lay free partitions — room dividers, closets, new rooms. A chain **aligns to the wall it is drawn from**: the first point snaps onto that wall (or a corner), every segment then follows its line — parallel, square or 45° — with 0.25 m length steps, and lands exactly on any wall the aligned ray meets (clean T-junctions). Chains started on bare ground use the classic global 45° grid instead. The rubber-band preview shows exactly where each click will land. Click the first point to close a loop; `Esc` or right-click ends the chain; click a built wall (away from its ends) to remove it. Partitions block furniture and AI Fill, render in 3D, and are saved with the project. The ground itself fills the whole viewport in both 2D and 3D — there is no empty void around your plan. |
 | **3. AI Fill** | Pick a room type (living / bedroom / office). A rule-based placement engine scores every free cell — wall affinity, centre affinity, door clearance — and places the best-fit unlocked items, then a refinement pass applies the relational design rules (see below). Built partitions are excluded. |
 | **4. Fine-tune** | Click an item to select it: drag to move (grid-snapped, overlap-checked), `R` to rotate (wall pieces hop to the next wall), `Del` to remove, right-click for a Rotate / Duplicate / Delete menu, or replace it from the library. |
-| **5. 3D** | The same room rendered with three.js: extruded walls with glazed windows and door openings, procedural low-poly furniture, shadows and an orbit camera. Drag items directly on the floor. |
+| **5. 3D** | The same room rendered with three.js: extruded walls with glazed windows and door openings, Blender-built furniture models with real surface textures and soft baked shadows, a studio environment light, optional floor/wall finishes (Pro), and an orbit camera. Drag items directly on the floor. |
 | **6. Export** | 🖼 PNG (2D floorplan or 3D screenshot) · ⬇ GLB (floor + walls + furniture, opens in Sketchfab/Blender). |
 
 ### Item library
 
-All 460 items (23 leaf categories × 20) live in `src/data/items.ts` as compact spec rows — footprint,
-colours, style label and a variant spec that drives **both** the 2D footprint and the
-procedural 3D mesh. No external art assets are required; every mesh is generated in code
-(`src/three/Furniture.tsx`).
+All 660 items (33 categories × 20, three colourways each = 1,980 combinations) live in
+`src/data/items.ts` as compact spec rows: footprint, colours, style label and a variant spec.
+That file is the single source of truth. It drives the 2D footprint, the placement rules,
+the procedural geometry in `src/three/Furniture.tsx`, and the Blender asset pipeline
+described below. No external or third-party art is used: every model, texture, thumbnail
+and symbol is generated from these specs.
 
 Tiers are assigned by row index: rows 0-2 = free, 3-7 = pro, 8-19 = max.
+
+### Blender asset pipeline
+
+`scripts/furniture/` builds every piece in Blender (as the `bpy` Python module):
+
+```bash
+pip install bpy pillow numpy        # Blender 4.2+ as a Python module
+npm run textures                    # shared surface textures, room finishes, studio environment
+npm run build:models                # export items -> extract layouts -> build -> sprites -> compress + audit
+npm run verify:models               # re-audit the GLBs without rebuilding
+npm run test:assets                 # headless app checks (models, fallbacks, symbols, finishes, FPS)
+npm run marketing                   # Cycles hero/store renders + desktop icon
+```
+
+| Step | Script | Output |
+| --- | --- | --- |
+| Export the library | `scripts/export-items.ts` (`npm run export:items`) | `scripts/furniture/items.json` |
+| Extract part layouts | `scripts/furniture/extract.cjs` renders every item through `Furniture.tsx` in Chromium and records each part's shape, transform and colour | `scripts/furniture/parts.json` |
+| Build models | `scripts/furniture/build.py` (`--category`, `--id`, `--phase 0/1/4`, `--shard i/n`, `--verify-only`) | `public/models/{category}/{id}.glb` |
+| Shared textures | `scripts/furniture/textures.py` | `public/textures/*.webp`, `public/env/studio.webp` |
+| Sprite sheets | `scripts/furniture/finalize.py` | `public/thumbs/{category}.webp`, `public/symbols/{category}.webp` (+ JSON) |
+| Compress + audit | `scripts/furniture/optimize.mjs` (gltf-transform: dedup, weld, Meshopt) | `public/models/manifest.json` |
+
+How a model is made:
+
+- **Layout from the app itself.** Each part's position, size and colour come from the same
+  per-kind logic the app has always used, so anchors and orientation match exactly.
+  Upholstered seating (sofas, loveseats, sectionals, daybeds, chaises, armchairs, recliners,
+  accent chairs) has its own fully parametric Blender builder: seats, arms (straight or
+  rolled), back height and recline, chaise, tufted buttons, piped cushions, and leg styles
+  (taper, turned, block, sled, plinth).
+- **Refined geometry.** Boxes get rounded or bevelled edges (soft goods much rounder),
+  cylinders and spheres get proper resolution, foliage blobs become clusters of curved
+  leaves (or single broad leaves for monstera-type plants), snake-plant blades are pointed,
+  curtains get wave folds, duvets get soft rumples, rugs get fringes.
+- **Exact fit.** Every model is scaled to its spec box: width = `w`, depth = `d` (centred);
+  floor, surface and door items span `y = 0..h`. Wall and ceiling items keep their vertical
+  size and anchor. The audit fails any model off by more than 1 cm.
+- **Two tintable slots.** Material `main` takes the chosen colourway at runtime and `accent`
+  the item's accent colour; darker shades of either, plus baked ambient occlusion, live in
+  the vertex colours. One GLB therefore serves all three colourways (660 files, not 1,980).
+  Glass uses transmission, lamp shades and bulbs are emissive.
+- **Shared textures.** Each slot names a texture in its material extras (`rc_tex`: linen,
+  bouclé, velvet, leather, oak, walnut, marble, brushed metal, rattan, ceramic, painted,
+  knit). The app loads those 12 greyscale detail maps + normal maps once and multiplies them
+  by the tint.
+- **Renders.** The same Blender scene renders a 3/4 studio thumbnail per colourway
+  (240×160, shadow-catcher floor) and an orthographic top-down plan symbol mapped exactly
+  onto the `w × d` footprint.
+
+In the app, `src/three/models.tsx` loads a model with drei's `useGLTF` (Meshopt) inside
+`Suspense`, tints it, applies the shared textures and adds a soft contact shadow; while it
+loads, or if it fails or is blocked, the original procedural geometry renders instead.
+Hovering a library card preloads its model. Thumbnails (`SpriteThumb.tsx`) fall back to the
+vector `ItemThumb.tsx`, and plan symbols (🖼 Plan symbols, also used in PNG export) fall back
+to the vector shapes. Add `?models=0` to the URL to see the procedural furniture.
 
 ### 📐 149 design rules
 
@@ -92,24 +152,30 @@ roomcraft/
 │   ├── main.tsx / App.tsx     # layout: TopBar, Library, viewport, DetailPanel, StatusBar
 │   ├── store.ts               # zustand store — all state & actions
 │   ├── types.ts               # domain types, tier helpers, labels
-│   ├── data/items.ts          # 460-item library (20 per category, 23 categories)
+│   ├── data/items.ts          # 660-item library (20 per category, 33 categories): single source of truth
 │   ├── logic/
 │   │   ├── geometry.ts        # point-in-polygon, segments, centroid, area
 │   │   ├── grid.ts            # 0.5 m placement grid from the polygon
 │   │   └── placement.ts       # best-fit scoring + AI Fill presets
 │   ├── components/
 │   │   ├── Canvas2D.tsx       # draw / place / pan / zoom canvas
-│   │   ├── Library.tsx        # left sidebar with tier gating
+│   │   ├── Library.tsx        # left sidebar with tier gating, model preload on hover
+│   │   ├── SpriteThumb.tsx    # Blender-rendered thumbnails (vector ItemThumb fallback)
 │   │   ├── DetailPanel.tsx    # selection details, colours, shortcuts
 │   │   ├── TopBar.tsx         # modes, AI fill, export, plan badge
 │   │   ├── UpgradeModal.tsx   # 3-plan pricing
 │   │   └── Welcome.tsx        # onboarding
 │   ├── three/
-│   │   ├── Scene3D.tsx        # floor, walls, lights, orbit camera
-│   │   └── Furniture.tsx      # procedural low-poly mesh builders
+│   │   ├── Scene3D.tsx        # floor, walls, lights, studio environment, finishes, orbit camera
+│   │   ├── Furniture.tsx      # procedural mesh builders (fallback + layout source for Blender)
+│   │   └── models.tsx         # GLB loading, tinting, shared textures, contact shadows
 │   └── lib/
 │       ├── checkout.ts        # Stripe / demo checkout flow
-│       └── exporters.ts       # PNG + GLB download
+│       ├── exporters.ts       # PNG + GLB download
+│       ├── planSymbols.ts     # top-down plan symbol sheets for the 2D view
+│       └── visualPrefs.ts     # plan-symbol + finish preferences (persisted)
+├── scripts/furniture/         # Blender asset pipeline (see "Blender asset pipeline")
+├── public/                    # models/, thumbs/, symbols/, textures/, env/ (generated)
 └── vite.config.ts
 ```
 
@@ -156,13 +222,15 @@ serverless function if you use Netlify/Cloudflare instead.
 
 - [x] Floorplan drawing + wall/window/door openings
 - [x] Rule-based AI placement (wall / centre / door scoring)
-- [x] 460-item tiered library (3 / 8 / 20 per category × 23)
+- [x] 660-item tiered library (3 / 8 / 20 per category × 33)
+- [x] Blender-built GLB models, rendered thumbnails (all colourways) and plan symbols for every item
 - [x] Mount-aware items: floor / wall / ceiling / surface placement
 - [x] Right-click context menu + selection toolbar (rotate / duplicate / delete)
 - [x] 2D canvas with drag, rotate, snap, overlap validation
 - [x] Ground fills the viewport (2D) + fog-blended horizon (3D) — no empty void
 - [x] Free wall-drawing tool: grid/vertex snap, 45° assist, loop close, click to delete
-- [x] 3D mode (procedural meshes, orbit, drag-on-floor)
+- [x] 3D mode (Blender models with procedural fallback, orbit, drag-on-floor)
+- [x] Textured floor & wall finishes (Pro), studio environment lighting
 - [x] 3-tier pricing + Stripe checkout hook
 - [x] PNG & GLB export, save/load projects
 - [ ] Style filters (Scandinavian / Industrial / …) in AI Fill

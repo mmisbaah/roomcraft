@@ -4,7 +4,8 @@ import { useState } from 'react';
 import { itemsOf } from '../data/items';
 import { useStore } from '../store';
 import { TYPE_LABEL, TYPE_ORDER, tierUnlocked, type FurnType } from '../types';
-import ItemThumb from './ItemThumb';
+import SpriteThumb from './SpriteThumb';
+import { preloadModel } from '../three/models';
 
 const TIER_LABEL = { free: 'Free', pro: 'Pro', max: 'Max' } as const;
 
@@ -83,6 +84,8 @@ export default function Library() {
                             : ''
                         }`}
                         onClick={() => (unlocked ? addItem(item.id) : setUpgradeOpen(true))}
+                        onMouseEnter={() => unlocked && preloadModel(item.id)}
+                        onFocus={() => unlocked && preloadModel(item.id)}
                         title={
                           unlocked
                             ? `${item.name} — click to place`
@@ -90,7 +93,7 @@ export default function Library() {
                         }
                       >
                         <span className="swatch">
-                          <ItemThumb item={item} locked={!unlocked} />
+                          <SpriteThumb item={item} locked={!unlocked} />
                           {!unlocked && <span className="lock">🔒</span>}
                         </span>
                         <span className="item-name">{item.name}</span>
