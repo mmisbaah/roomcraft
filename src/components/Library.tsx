@@ -1,4 +1,4 @@
-// Left sidebar: the item library (3 free / 8 pro / 20 max per category, 25 categories).
+// Left sidebar: the item library (3 free / 8 pro / 20 max per category, 33 categories).
 
 import { useState } from 'react';
 import { itemsOf } from '../data/items';

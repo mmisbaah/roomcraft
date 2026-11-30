@@ -1,4 +1,4 @@
-// RoomCraft item library — 25 categories × 20 items = 500 items.
+// RoomCraft item library — 33 categories × 20 items = 660 items.
 // Tiers by row index: rows 0–2 free, 3–7 pro, 8–19 max.
 // All source art is generated procedurally from these specs (CC0 / no
 // external assets needed); specs drive both the 2D footprint and the 3D meshes.

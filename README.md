@@ -7,6 +7,8 @@ surface / opening), and export **PNG** floorplans or **GLB** 3D models. Every pi
 Blender-built 3D model, rendered library thumbnails for all three colourways, and a
 top-down plan symbol.
 
+**Live:** https://roomcraft.mellowpilot.com
+
 ```
 Free plan   →  3 items per category   (99 total = 3 × 33)
 Pro  $4.99  →  8 items per category   (264 total) + textured floor & wall finishes
@@ -215,6 +217,26 @@ vercel          # framework: Vite, build: npm run build, output: dist
 
 Any static host works for the frontend (`dist/`); point `/api/create-checkout` at a small
 serverless function if you use Netlify/Cloudflare instead.
+
+**Cloudflare (what runs roomcraft.mellowpilot.com).** The build is about 21 MB in ~830 files,
+too big for one Worker script, and one KV key per file would eat the free tier's
+1,000 writes a day. `scripts/deploy-cloudflare.mjs` concatenates `dist/` into 37 packs
+(one per model category, plus thumbnails, symbols, textures and the app shell), uploads
+them to the `roomcraft-site` KV namespace, and deploys a `roomcraft` Worker holding a
+small path → (pack, offset, length) index. Each deploy writes 37 keys under a new build
+id, switches the Worker over, then deletes the previous build's keys, so a visitor never
+sees a half-uploaded site.
+
+```bash
+npm run build
+CLOUDFLARE_ACCOUNT_ID=... CLOUDFLARE_API_TOKEN=... npm run deploy:cloudflare
+```
+
+The token needs Workers Scripts, Workers KV and Workers Routes edit rights plus DNS read
+on the zone. HTML is `no-cache`; Vite's hashed `/assets/*` are immutable; models, sprite
+sheets and textures cache for a day. This deploy is static only: there's no `/api`
+function behind it, so checkout runs in the built-in demo mode until the Paddle env vars
+and an API host are set up.
 
 ---
 

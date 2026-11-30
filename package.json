@@ -31,7 +31,8 @@
     "build:models": "npm run export:items && npm run extract:parts && python3 scripts/furniture/build.py && python3 scripts/furniture/finalize.py && node scripts/furniture/optimize.mjs",
     "verify:models": "node scripts/furniture/optimize.mjs --audit-only",
     "test:assets": "node scripts/furniture/e2e.cjs scripts/furniture/out/e2e",
-    "marketing": "python3 scripts/furniture/render_marketing.py && node make-icon.cjs"
+    "marketing": "python3 scripts/furniture/render_marketing.py && node make-icon.cjs",
+    "deploy:cloudflare": "node scripts/deploy-cloudflare.mjs"
   },
   "dependencies": {
     "@react-three/drei": "^10.7.9",

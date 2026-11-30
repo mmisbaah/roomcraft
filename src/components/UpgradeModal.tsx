@@ -34,7 +34,7 @@ const PLANS = [
     price: '$9.99',
     tag: 'Complete library',
     features: [
-      'All 20 items per category (500 total)',
+      'All 20 items per category (660 total)',
       'Every style & colourway',
       'Colour swaps on any item',
       'Commercial-use GLB exports',
@@ -70,8 +70,8 @@ export default function UpgradeModal() {
         </button>
         <h2>Unlock the full RoomCraft library</h2>
         <p className="muted center">
-          3 free items across each of the 25 categories gets you started — Pro adds 5 more per
-          category, Max opens all 20 (500 pieces in total, including a full kitchen and
+          3 free items across each of the 33 categories gets you started — Pro adds 5 more per
+          category, Max opens all 20 (660 pieces in total, including a full kitchen and
           dining-room range).
         </p>
 

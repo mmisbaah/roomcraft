@@ -50,8 +50,8 @@ export default function Welcome() {
           </button>
         </div>
         <p className="muted tiny center">
-          3 items per category are free (51) · Pro adds 5 more per category (136) · Max unlocks
-          all 20 (500 pieces across 25 categories).
+          3 items per category are free (99) · Pro adds 5 more per category (264) · Max unlocks
+          all 20 (660 pieces across 33 categories).
         </p>
       </div>
     </div>

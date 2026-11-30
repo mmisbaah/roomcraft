@@ -5,7 +5,7 @@ import type { FurnItem } from '../types';
  * Vector thumbnails for library items.
  *
  * Every item is drawn from its `kind` and tinted with its own palette, so all
- * 500 pieces have distinct, recognisable artwork without shipping a single
+ * 660 pieces have distinct, recognisable artwork without shipping a single
  * bitmap. Rendering is pure inline SVG, so it costs nothing to download and
  * scales cleanly at any card size.
  *
