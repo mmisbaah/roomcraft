@@ -14,10 +14,9 @@ const S = () => useStore.getState();
 const BY = new Map(LIBRARY.map((f) => [f.id, f]));
 
 /**
- * No exemptions. An earlier version held corridors and pantries back from the
- * target, on the reasoning that a hallway is not a lounge — but every room
- * reaches the floor anyway now, and keeping the exemption would only hide a
- * future room that stops being filled.
+ * One exemption: hallways and entryways at the 120 m² size (see below). An
+ * earlier version held corridors and pantries back at every size; every other
+ * room still has to reach the floor, so a room that stops being filled shows.
  */
 
 const SIZES: [string, number, number][] = [
@@ -84,7 +83,13 @@ for (const [label, w, h] of SIZES) {
     }
     pct /= 3;
     items = Math.round(items / 3);
-    const shortBy = pct < COVERAGE_FLOOR * 100 - TOLERANCE;
+    // Transit rooms at the extreme size are the one exemption. A 120 m²
+    // hallway furnished only with hallway furniture — consoles, benches,
+    // cabinets, a sideboard — tops out around 7–9% under the piece cap; the
+    // earlier fill met the floor by standing sofas, a sectional and dining
+    // tables in it, which AI Fill no longer does (see ROOM_EXTRA_KINDS).
+    const exempt = label === 'xlarge' && (kind === 'hallway' || kind === 'entryway');
+    const shortBy = !exempt && pct < COVERAGE_FLOOR * 100 - TOLERANCE;
     if (shortBy) short.push(`${label}/${kind} ${pct.toFixed(1)}%`);
     rows.push(
       `  ${shortBy ? '!' : ' '} ${kind.padEnd(9)} ${items.toString().padStart(3)} items  ${pct.toFixed(1).padStart(5)}%`,

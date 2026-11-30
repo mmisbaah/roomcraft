@@ -44,7 +44,7 @@ an L-shaped living room → switch to the **🧊 3D** tab → drag pieces around
 | **1. Draw** | Click corners of your room on the canvas; click the first point (or press `Enter`) to close. Walls, floor and a 0.5 m placement grid are generated from the polygon. |
 | **2. Openings** | One edge auto-becomes a window (longest) and one a door (shortest). Toggle **Edit openings** and click any wall to cycle wall → window → door. |
 | **2b. Build walls** | Toggle **🧱 Build walls** and click anywhere on the ground to lay free partitions — room dividers, closets, new rooms. A chain **aligns to the wall it is drawn from**: the first point snaps onto that wall (or a corner), every segment then follows its line — parallel, square or 45° — with 0.25 m length steps, and lands exactly on any wall the aligned ray meets (clean T-junctions). Chains started on bare ground use the classic global 45° grid instead. The rubber-band preview shows exactly where each click will land. Click the first point to close a loop; `Esc` or right-click ends the chain; click a built wall (away from its ends) to remove it. Partitions block furniture and AI Fill, render in 3D, and are saved with the project. The ground itself fills the whole viewport in both 2D and 3D — there is no empty void around your plan. |
-| **3. AI Fill** | Pick a room type (living / bedroom / office). A rule-based placement engine scores every free cell — wall affinity, centre affinity, door clearance — and places the best-fit unlocked items, then a refinement pass applies the relational design rules (see below). Built partitions are excluded. |
+| **3. AI Fill** | Pick a room type (living / bedroom / office). A rule-based placement engine scores every free cell — wall affinity, centre affinity, door clearance — and places the best-fit unlocked items, then a refinement pass applies the relational design rules (see below). Living rooms get their seating group composed as one arrangement first (see *Living-room composer*). Built partitions are excluded. |
 | **4. Fine-tune** | Click an item to select it: drag to move (grid-snapped, overlap-checked), `R` to rotate (wall pieces hop to the next wall), `Del` to remove, right-click for a Rotate / Duplicate / Delete menu, or replace it from the library. |
 | **5. 3D** | The same room rendered with three.js: extruded walls with glazed windows and door openings, Blender-built furniture models with real surface textures and soft baked shadows, a studio environment light, optional floor/wall finishes (Pro), and an orbit camera. Drag items directly on the floor. |
 | **6. Export** | 🖼 PNG (2D floorplan or 3D screenshot) · ⬇ GLB (floor + walls + furniture, opens in Sketchfab/Blender). |
@@ -116,6 +116,34 @@ Hovering a library card preloads its model. Thumbnails (`SpriteThumb.tsx`) fall 
 vector `ItemThumb.tsx`, and plan symbols (🖼 Plan symbols, also used in PNG export) fall back
 to the vector shapes. Add `?models=0` to the URL to see the procedural furniture.
 
+### Living-room composer
+
+A seating group is one design decision, so `src/logic/livingplan.ts` lays it out as one
+instead of letting each piece find its own spot:
+
+- **The sofa backs onto a wall.** Every candidate wall and position is scored as a whole
+  layout: solid wall over window, never the door wall, the group centred along a long
+  room rather than parked at one end, and a clear walkway in front.
+- **The coffee table sits about 40 cm in front of it**, centred. Side tables go at the arms,
+  chairs face in at the table ends (or across from the sofa when there's room), a loveseat
+  floats opposite, and an ottoman takes whichever place at the table is left.
+- **The rug** runs under the sofa's front legs and the whole coffee table. One rug per group.
+- **The pendant** hangs over the coffee table. The whole ceiling-light lattice slides
+  with it, so the light count and the 3 m spacing don't change.
+- **Loose pieces spread out.** A floor lamp stands beside a seat or lights a corner (never
+  mid-floor). Plants take corners or window walls, and storage goes to whichever wall is
+  emptiest. Rooms over 25 m² get an extra plant per 15 m², and living rooms over 60 m² get
+  a second seating group across a walkway.
+
+On every tier, a locked kind is swapped only for a same-role stand-in (a pouf for an
+ottoman, a blind for a curtain) or left out. Before, the free plan's living room got a
+dresser for a TV unit, a dining chair for a loveseat and a hallway runner stacked on its
+rug. The coverage top-up for big rooms only draws on furniture that belongs in that type
+of room (`ROOM_EXTRA_KINDS`).
+
+`npm run test:living` fills seven room shapes on all three tiers, several times over, and
+fails on any of those problems: about 10,000 checks per run.
+
 ### 📐 149 design rules
 
 AI Fill follows a built-in interior-design knowledge base — **149 rules** in 9 groups
@@ -158,6 +186,7 @@ roomcraft/
 │   ├── logic/
 │   │   ├── geometry.ts        # point-in-polygon, segments, centroid, area
 │   │   ├── grid.ts            # 0.5 m placement grid from the polygon
+│   │   ├── livingplan.ts      # living-room composer: seating group, lamp, corners
 │   │   └── placement.ts       # best-fit scoring + AI Fill presets
 │   ├── components/
 │   │   ├── Canvas2D.tsx       # draw / place / pan / zoom canvas

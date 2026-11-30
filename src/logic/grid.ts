@@ -48,11 +48,18 @@ export function buildGridFor(polys: Vec2[][], cell = CELL): Grid {
     for (let i = 0; i < cols; i++) {
       const x0 = minx + i * cell;
       const y0 = miny + j * cell;
+      // Corners are tested a hair inside the cell. A cell flush with a wall
+      // has two corners exactly on the outline, and the ray-casting test
+      // counts a point on the top or right edge as outside — which blocked
+      // the whole row along the top wall and the column along the right one,
+      // so in any room drawn on half-metre lines two of its four walls could
+      // never take a dresser, a bookcase or a wardrobe.
+      const e = 1e-6;
       const corners: Vec2[] = [
-        { x: x0, y: y0 },
-        { x: x0 + cell, y: y0 },
-        { x: x0 + cell, y: y0 + cell },
-        { x: x0, y: y0 + cell },
+        { x: x0 + e, y: y0 + e },
+        { x: x0 + cell - e, y: y0 + e },
+        { x: x0 + cell - e, y: y0 + cell - e },
+        { x: x0 + e, y: y0 + cell - e },
       ];
       // The cell is usable when one room fully contains it and no room's
       // outline cuts through it.

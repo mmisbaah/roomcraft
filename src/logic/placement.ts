@@ -469,7 +469,7 @@ function scoreAt(ctx: ScoreCtx, poly: Vec2[], x: number, y: number, prefs: Place
 }
 
 /** Unit normal of an edge pointing into the polygon. */
-function inwardNormal(poly: Vec2[], a: Vec2, b: Vec2): Vec2 | null {
+export function inwardNormal(poly: Vec2[], a: Vec2, b: Vec2): Vec2 | null {
   const dx = b.x - a.x;
   const dy = b.y - a.y;
   const len = Math.hypot(dx, dy);
@@ -500,6 +500,8 @@ function sampleEdge(
 ): Spot | null {
   const e = edges[idx];
   if (!e || e.kind === 'door') return null;
+  // Art, mirrors and clocks hang on solid wall, not across the glass.
+  if (e.kind === 'window' && item.type === 'walldecor' && !item.spec.windowPref) return null;
   const len = Math.hypot(e.b.x - e.a.x, e.b.y - e.a.y);
   if (len < item.w + 0.05) return null;
   const inward = inwardNormal(poly, e.a, e.b);
@@ -822,7 +824,7 @@ function findFloorSpot(
   byId: Map<string, FurnItem>,
   item: FurnItem,
   edges: EdgeInfo[],
-  opts?: { rotations?: number[] },
+  opts?: { rotations?: number[]; spreadFrom?: PlacedItem[] },
 ): Spot | null {
   const prefs = PREFS[item.type];
   const ctx = buildScoreCtx(poly, edges);
@@ -914,6 +916,13 @@ function findFloorSpot(
           if (gap < 0.04) s -= 0.3; // pushed flush against a wall
           else if (gap <= CLEARANCE.floatMax) s += 0.25; // floated, still near a wall
         }
+        // Around a composed seating group, loose pieces spread out to the rest
+        // of the room instead of piling up beside it.
+        if (opts?.spreadFrom?.length && !flat) {
+          let near = Infinity;
+          for (const o of opts.spreadFrom) near = Math.min(near, Math.hypot(o.x - x, o.y - y));
+          s += 0.8 * clamp01(near / 3);
+        }
         s += Math.random() * 0.04;
         if (s > bestScore) {
           bestScore = s;
@@ -972,7 +981,7 @@ export function findBestSpot(
   byId: Map<string, FurnItem>,
   item: FurnItem,
   edges: EdgeInfo[],
-  opts?: { rotations?: number[] },
+  opts?: { rotations?: number[]; spreadFrom?: PlacedItem[] },
 ): Spot | null {
   const spot = findBestSpotInner(grid, poly, items, byId, item, edges, opts);
   // Rule 1 — a light must keep the spacing from every light already placed.
@@ -992,7 +1001,7 @@ function findBestSpotInner(
   byId: Map<string, FurnItem>,
   item: FurnItem,
   edges: EdgeInfo[],
-  opts?: { rotations?: number[] },
+  opts?: { rotations?: number[]; spreadFrom?: PlacedItem[] },
 ): Spot | null {
   switch (item.mount) {
     case 'wall':
@@ -1018,13 +1027,13 @@ function findBestSpotInner(
 // ---------------------------------------------------------------------------
 
 /** Unit direction of an item's front (local +z) in 2D for a given rotation. */
-function frontDir(rot: number): Vec2 {
+export function frontDir(rot: number): Vec2 {
   const r = (rot * Math.PI) / 180;
   return { x: Math.sin(r), y: -Math.cos(r) };
 }
 
 /** Snap a desired front direction to the nearest of the four 90° rotations. */
-function snapRot(desiredFront: Vec2): number {
+export function snapRot(desiredFront: Vec2): number {
   let best = 0;
   let bestDot = -Infinity;
   for (const rot of [0, 90, 180, 270]) {
@@ -1215,6 +1224,27 @@ export function strictFit(
   opts?: { skipOverlap?: boolean },
 ): boolean {
   if (!cellsFree(grid, poly, item, x, y, rot)) return false;
+  return clearOfItems(poly, items, byId, item, x, y, rot, excludeUid, opts);
+}
+
+/**
+ * Everything strictFit checks apart from the placement grid: light spacing,
+ * casegoods on the wall, seat fronts and the floor gap. The living-room
+ * composer pairs it with an exact outline-and-doorway test, because the 0.5 m
+ * grid only counts cells wholly inside the room and so cannot reach a wall
+ * that isn't on a half-metre line.
+ */
+export function clearOfItems(
+  poly: Vec2[],
+  items: PlacedItem[],
+  byId: Map<string, FurnItem>,
+  item: FurnItem,
+  x: number,
+  y: number,
+  rot: number,
+  excludeUid?: string,
+  opts?: { skipOverlap?: boolean; floatSeating?: boolean },
+): boolean {
   // Rule 1 applies to a move exactly as it did to the original placement: a
   // corrective slide that opened a 15 cm gap by walking a floor lamp from 3 m
   // to 2.95 m from the ceiling fitting would be trading one breach for another.
@@ -1224,7 +1254,12 @@ export function strictFit(
   // Casegoods only work where they are — a drawer cannot be pulled when its
   // front faces the middle of the room — so the placement rule for them is
   // "against the wall", and corrective slides may not move one off it.
-  if (wantsWall(item) && !hugsWall(poly, x, y, w, d)) return false;
+  //
+  // A seat that is part of a composed conversation group may float instead:
+  // a loveseat across the coffee table from the sofa, back to the room, is how
+  // a group is meant to be arranged once the room is big enough to walk round it.
+  const floats = !!opts?.floatSeating && item.type === 'seating';
+  if (wantsWall(item) && !floats && !hugsWall(poly, x, y, w, d)) return false;
   if (!seatFrontClear(items, byId, x, y, w, d, excludeUid, item.type)) return false;
   for (const o of items) {
     if (o.uid === excludeUid) continue;
@@ -1259,22 +1294,28 @@ export function refineLayout(
   byId: Map<string, FurnItem>,
   edges: EdgeInfo[],
   roomKind: RoomKind = 'living',
+  opts?: { composed?: boolean },
 ): void {
   const sofa = items.find((it) => byId.get(it.itemId)?.kind === 'sofa');
+  // A composed living-room group (logic/livingplan.ts) is already arranged; the
+  // passes that would re-seat, re-face or re-space it are skipped.
+  const composed = !!opts?.composed;
   const bed = items.find((it) => byId.get(it.itemId)?.type === 'beds');
   const vanity = items.find((it) => byId.get(it.itemId)?.type === 'vanity');
   const toilet = items.find((it) => byId.get(it.itemId)?.type === 'toilet');
   const shower = items.find((it) => byId.get(it.itemId)?.type === 'shower');
   const tub = items.find((it) => byId.get(it.itemId)?.type === 'bathtub');
 
-  orientPrimarySeating(grid, poly, items, byId, edges, sofa, bed);
-  relateCoffeeToSofa(grid, poly, items, byId, sofa);
-  faceSeating(grid, poly, items, byId, sofa);
+  if (!composed) {
+    orientPrimarySeating(grid, poly, items, byId, edges, sofa, bed);
+    relateCoffeeToSofa(grid, poly, items, byId, sofa);
+    faceSeating(grid, poly, items, byId, sofa);
+  }
   seatChairAtDesk(grid, poly, items, byId);
   centerPendantOverTable(poly, items, byId);
   flankBedNightstands(grid, poly, items, byId, bed);
   hangArtOverSofa(poly, items, byId, edges, sofa);
-  anchorRug(grid, poly, items, byId, sofa, bed);
+  if (!composed) anchorRug(grid, poly, items, byId, sofa, bed);
 
   // Bathroom geometry — fixtures hug their wall, the toilet gets its side and
   // front clearances (R84/R85), the shower takes a corner, the mirror centres
@@ -1292,19 +1333,19 @@ export function refineLayout(
   // piece. Turning and seating come first, spacing last: rotating a chair
   // changes its footprint, so a chair spaced out and then turned is a chair
   // that has walked into whatever it was given room from.
-  chairsFaceTables(grid, poly, items, byId);
-  if (roomKind === 'living') livingConversation(grid, poly, items, byId);
+  if (!composed) chairsFaceTables(grid, poly, items, byId);
+  if (roomKind === 'living' && !composed) livingConversation(grid, poly, items, byId);
   // Cabinets settle before the dining table does. A sideboard that arrives
   // afterwards can take the one wall a chair needed to sit against, and then
   // the table can only be seated three chairs to the floor.
   cabinetsOnClearWall(grid, poly, items, byId);
   if (roomKind === 'dining') diningLayout(grid, poly, items, byId);
-  spaceChairs(grid, poly, items, byId, CHAIR_WALK_SPACE);
+  if (!composed) spaceChairs(grid, poly, items, byId, CHAIR_WALK_SPACE);
   resolveOverlaps(grid, poly, items, byId);
   // The repair pass may have turned something to get it out of a neighbour, so
   // facing is re-applied — and then a final slide-only sweep, which cannot
   // undo it, makes sure the room is still free of overlaps.
-  chairsFaceTables(grid, poly, items, byId);
+  if (!composed) chairsFaceTables(grid, poly, items, byId);
   resolveOverlaps(grid, poly, items, byId, { rotate: false });
 }
 
@@ -1904,7 +1945,7 @@ function hangArtOverSofa(
   if (!af) return;
   const cands = edges
     .map((e) => ({ e, d: distPointSeg(sofa, e.a, e.b) }))
-    .filter((c) => c.e.kind !== 'door' && c.d <= 1.6)
+    .filter((c) => c.e.kind === 'wall' && c.d <= 1.6)
     .sort((a, b) => a.d - b.d);
   if (!cands.length) return;
   const best = cands[0];
@@ -2298,11 +2339,128 @@ export interface PresetStep {
  * names something and the library now holds it, the rule wins — a nursery gets
  * a crib rather than whichever bed the category falls back to.
  *
- * \`kind\` narrows the pool only when the library actually has that kind, so a
- * step naming a kind the current tier can't reach falls back to the rest of the
- * category instead of placing nothing. ROOM_QUANTITY in store.ts then caps how
- * many of each piece one room may hold.
+ * \`kind\` is binding. When the current tier can't reach that kind, the step
+ * takes a same-role stand-in from KIND_SUBSTITUTES or is skipped. It used to
+ * fall back to the rest of the category, which is how a free-plan living room
+ * got a six-drawer dresser for its TV unit, a dining chair for its loveseat
+ * and a hallway runner stacked on its rug. ROOM_QUANTITY in store.ts then caps
+ * how many of each piece one room may hold.
  */
+/**
+ * Stand-ins for a kind the current tier can't reach, in order of preference.
+ *
+ * Only pieces that do the same job in the same place are listed: a pouf for an
+ * ottoman, a blind for a curtain, a credenza for a TV unit. A kind with no
+ * entry (or whose stand-ins are locked too) is simply left out. An empty spot
+ * reads as "not bought yet"; a dresser in the lounge reads as a bug.
+ */
+export const KIND_SUBSTITUTES: Record<string, string[]> = {
+  // living
+  loveseat: ['armchair', 'accent'],
+  armchair: ['accent'],
+  accent: ['armchair'],
+  recliner: ['armchair', 'accent'],
+  media: ['credenza', 'sideboard', 'console'],
+  ottoman: ['pouf'],
+  pouf: ['ottoman'],
+  tray: ['bowl'],
+  throw: ['pillow'],
+  curtain: ['blind', 'shade'],
+  roundrug: ['arearug'],
+  sectional: ['sofa'],
+  // dining & kitchen
+  china: ['buffet'],
+  chandelier: ['pendant'],
+  sinkbase: ['basecab'],
+  dishwasher: ['basecab'],
+  drawerbank: ['basecab'],
+  // bedroom & guest
+  armoire: ['wardrobe', 'dresser'],
+  wardrobe: ['armoire', 'dresser'],
+  chest: ['dresser'],
+  canvas: ['artwork'],
+  credenza: ['sideboard', 'console'],
+  console: ['credenza', 'side'],
+  reading: ['floor'],
+  uplight: ['floor'],
+  cabinet: ['shelving'],
+  shelving: ['bookcase'],
+  semi: ['flush'],
+  flush: ['semi'],
+  // plants — any plant of the same mount does the same job
+  palm: ['monstera', 'snake', 'zz'],
+  dracaena: ['snake', 'zz', 'monstera'],
+  fiddle: ['monstera', 'zz'],
+  fern: ['snake', 'zz'],
+  philodendron: ['monstera', 'zz'],
+  calathea: ['pothos', 'lily', 'evergreen'],
+  polka: ['pothos', 'lily', 'evergreen'],
+};
+
+/**
+ * Furniture a room may take beyond its own list, once that list is used up and
+ * a big room is still short of its coverage floor. Each is something that
+ * belongs in that room: a hallway gains a console or a cabinet, never a sofa
+ * or a dining table, which is what the old category-wide top-up reached for.
+ */
+const TRANSIT_EXTRAS: Partial<Record<FurnType, string[]>> = {
+  storage: ['cabinet', 'shelving', 'bookcase', 'credenza', 'sideboard'],
+  tables: ['console', 'side', 'accent'],
+  seating: ['bench', 'accent', 'armchair', 'ottoman', 'pouf'],
+  functional: ['basket', 'coatrack', 'umbrella'],
+};
+const READING_EXTRAS: Partial<Record<FurnType, string[]>> = {
+  storage: ['bookcase', 'shelving', 'credenza', 'cabinet', 'sideboard'],
+  tables: ['side', 'console', 'accent'],
+  seating: ['accent', 'armchair', 'ottoman', 'pouf'],
+};
+const SLEEP_EXTRAS: Partial<Record<FurnType, string[]>> = {
+  storage: ['dresser', 'chest', 'bookcase', 'shelving', 'wardrobe', 'armoire'],
+  tables: ['side', 'desk'],
+  seating: ['bench', 'accent', 'armchair', 'ottoman', 'pouf'],
+};
+export const ROOM_EXTRA_KINDS: Partial<Record<RoomKind, Partial<Record<FurnType, string[]>>>> = {
+  hallway: TRANSIT_EXTRAS,
+  entryway: TRANSIT_EXTRAS,
+  living: { storage: ['credenza', 'sideboard', 'shelving', 'bookcase', 'cabinet'] },
+  dining: {
+    storage: ['sideboard', 'credenza', 'bookcase', 'shelving', 'cabinet'],
+    tables: ['console'],
+    seating: ['accent', 'armchair'],
+    // A dining hall this size seats more than one table.
+    dining: ['buffet', 'china', 'barcart', 'serving', 'etagere', 'winerack', 'console', 'round', 'oval', 'trestle'],
+  },
+  kitchen: {
+    kitchen: ['island', 'cart', 'drawerbank', 'pantry', 'basecab', 'peninsula'],
+    seating: ['stool'],
+    tables: ['dining'],
+    storage: ['shelving', 'cabinet'],
+  },
+  study: READING_EXTRAS,
+  office: READING_EXTRAS,
+  library: READING_EXTRAS,
+  bedroom: SLEEP_EXTRAS,
+  guest: SLEEP_EXTRAS,
+  kids: { ...SLEEP_EXTRAS, storage: ['chest', 'bookcase', 'shelving', 'dresser'] },
+};
+
+/**
+ * The kinds a room's own list names for each category, plus their stand-ins.
+ * The coverage top-up draws from these only, so topping up a living room adds
+ * another side table or bookcase, never a desk or a dining chair.
+ */
+export function presetKinds(steps: PresetStep[]): Map<string, Set<string>> {
+  const out = new Map<string, Set<string>>();
+  for (const s of steps) {
+    if (!s.kind) continue;
+    const set = out.get(s.type) ?? new Set<string>();
+    set.add(s.kind);
+    for (const k of KIND_SUBSTITUTES[s.kind] ?? []) set.add(k);
+    out.set(s.type, set);
+  }
+  return out;
+}
+
 export const PRESETS: Record<RoomKind, PresetStep[]> = {
   living: [
     // Furniture — the seating group anchors the room.

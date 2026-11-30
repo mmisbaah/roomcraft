@@ -47,11 +47,15 @@ import {
   DECOR_TYPES,
   COVERAGE_FLOOR,
   DUPLICATE_FREE_AREA_MAX,
+  KIND_SUBSTITUTES,
+  ROOM_EXTRA_KINDS,
+  presetKinds,
   isLight,
   type EdgeInfo,
   type PresetStep,
 } from './logic/placement';
 import { isChair } from './logic/roomrules';
+import { composeLivingGroup, cornerSpots, isGroupPiece, lampBesideSeat, openFit, relatticeOverTable, snapToWall, wallSpots } from './logic/livingplan';
 import { activateLicense, getLicense, startCheckout } from './lib/checkout';
 import { CLEARANCE, RULES } from './logic/rules';
 import type {
@@ -473,6 +477,9 @@ const ROOM_QUANTITY: Record<string, number> = {
  * fist do not make a large room look furnished, and adding them without limit
  * fills a room with clutter while its floor stays bare.
  */
+/** Kinds that belong in a bedroom and never in a living room, however big. */
+const BEDROOM_ONLY = new Set(['dresser', 'nightstand', 'wardrobe', 'armoire', 'chest', 'vanity', 'desk']);
+
 const FURNITURE_TYPES = new Set<string>([
   'seating',
   'tables',
@@ -1273,6 +1280,7 @@ export const useStore = create<AppState>((set, get) => ({
       // no ceiling light at all. Fittings first, then the lamps find whatever
       // room is left; the pendant is moved onto its table later, in refineLayout.
       steps.sort((a, b) => (a.type === 'ceilight' ? 0 : 1) - (b.type === 'ceilight' ? 0 : 1));
+      const roomKinds = presetKinds(steps);
       const dupFree = roomArea <= DUPLICATE_FREE_AREA_MAX;
       // Rule 2 — chairs are capped outside the dining room.
       const chairCap = CHAIR_LIMIT_EXEMPT.includes(room.kind) ? Infinity : CHAIR_LIMIT;
@@ -1287,6 +1295,15 @@ export const useStore = create<AppState>((set, get) => ({
       const pieceCap = floorPieceLimit(room.kind, roomArea);
       let floorArea = 0;
       let floorPieces = 0;
+      // Living rooms get their seating group composed as one arrangement (see
+      // logic/livingplan.ts). While `deferGroup` is on, group pieces are picked
+      // and counted against the room's limits but not yet put down.
+      const composeHere = room.kind === 'living';
+      let deferGroup = false;
+      // Set once the coverage top-up has run out of the room's own kinds.
+      let broadTopUp = false;
+      let composed: PlacedItem[] = [];
+      const deferred: PlacedItem[] = [];
 
       /**
        * Pick one item for a step and put it down. Returns false when nothing
@@ -1307,13 +1324,40 @@ export const useStore = create<AppState>((set, get) => ({
         );
         if (!pool.length) return false;
         if (step.kind) {
-          const exact = pool.filter((i) => i.kind === step.kind);
-          // Only narrow to the exact kind when it's actually available. On a
-          // lower tier it may be locked, and then the step falls back to the
-          // rest of the category — so the quota below has to be applied to
-          // whatever gets picked, not to the kind we asked for.
-          if (exact.length) pool = exact;
+          // The kind is binding. When this tier can't reach it, take the first
+          // same-role stand-in that it can (a pouf for an ottoman), and
+          // otherwise leave the step out. Falling back to the whole category
+          // put dressers, dining chairs and runners into living rooms.
+          let exact = pool.filter((i) => i.kind === step.kind);
+          for (const alt of KIND_SUBSTITUTES[step.kind] ?? []) {
+            if (exact.length) break;
+            exact = pool.filter((i) => i.kind === alt);
+          }
+          pool = exact;
+        } else {
+          // A kind-less top-up step stays inside the kinds this room's own list
+          // asks for, when the list names any in this category.
+          // Widened (the room's own kinds are used up and it is still short of
+          // its coverage floor), it may also take the extras that belong in a
+          // room of its type. A room type with no extras list falls back to the
+          // whole category, minus bedroom pieces outside the bedrooms.
+          const allowed = roomKinds.get(step.type);
+          const extrasForRoom = ROOM_EXTRA_KINDS[room.kind];
+          // Only narrow when the room's list or its extras name something in
+          // this category. A step that asks for the category outright, like a
+          // bedroom's "a bed", takes any bed.
+          const extra = extrasForRoom?.[step.type];
+          if (extrasForRoom && (allowed?.size || extra?.length)) {
+            pool = pool.filter((i) => allowed?.has(i.kind) || extra?.includes(i.kind));
+          } else if (extrasForRoom) {
+            // nothing named: leave the category whole
+          } else if (!broadTopUp) {
+            if (allowed?.size) pool = pool.filter((i) => allowed.has(i.kind));
+          } else if (!['bedroom', 'guest', 'kids', 'nursery'].includes(room.kind)) {
+            pool = pool.filter((i) => !BEDROOM_ONLY.has(i.kind));
+          }
         }
+        if (!pool.length) return false;
         // R22 — the coffee table should be 1/2 to 2/3 the length of the sofa.
         if (step.kind === 'coffee') {
           const sofa = inRoom.find((it) => ITEM_INDEX.get(it.itemId)?.kind === 'sofa');
@@ -1347,6 +1391,9 @@ export const useStore = create<AppState>((set, get) => ({
             const cap = Math.max(1, Math.round(roomCap(p.type, p.kind) * capScale));
             if (heldOf(p.kind) >= cap) return false;
           }
+          // Around a composed group, two of any one cabinet is plenty: a big
+          // room is better left airy than lined with five identical bookcases.
+          if (composed.length && p.type === 'storage' && heldOf(p.kind) >= 2) return false;
           // The top-up is chasing floor coverage, so a wall or ceiling piece
           // cannot help it. Without this it filled a kitchen with wall cabinets
           // — they are in a furniture category but never touch the floor, so
@@ -1429,6 +1476,9 @@ export const useStore = create<AppState>((set, get) => ({
             });
             if (already) return false;
           }
+          // A matching pair of armchairs is the classic arrangement, in a big
+          // room as much as a small one; rule 2 already caps how many chairs.
+          if (isChair(p) && chairCap !== Infinity) return true;
           return !inRoom.some((it) => it.itemId === p.id);
         });
         if (!eligible.length) return false;
@@ -1458,9 +1508,59 @@ export const useStore = create<AppState>((set, get) => ({
             return false;
           }
           // Place against everything already in the room *and* other rooms.
-          const spot = findBestSpot(st.grid, room.poly, items, ITEM_INDEX, pick, edges);
+          if (deferGroup && isGroupPiece(pick)) {
+            const it: PlacedItem = { uid: nextUid(), itemId: pick.id, roomId: room.id, x: NaN, y: NaN, rot: 0, colorIdx: 0 };
+            inRoom.push(it);
+            deferred.push(it);
+            if (onFloor) {
+              floorPieces++;
+              floorArea += pick.w * pick.d;
+            }
+            return true;
+          }
+          let spot: { x: number; y: number; rot: number } | null = null;
+          // Loose pieces keep away from everything already standing in the
+          // room, not just the group, so they spread out instead of piling up.
+          const standing = inRoom.filter((o) => {
+            const of = ITEM_INDEX.get(o.itemId);
+            return of && of.mount === 'floor' && !isFlat(of) && Number.isFinite(o.x);
+          });
+          if (composed.length) {
+            // Around a composed group: a floor lamp stands beside a seat or
+            // lights a corner (never parked mid-floor), plants take corners,
+            // and everything else spreads out rather than crowding the group.
+            const isLamp = pick.type === 'floorlamp' && pick.mount === 'floor';
+            const isPlant = (pick.type === 'floorplants' || pick.type === 'trees') && pick.mount === 'floor';
+            if (isLamp) {
+              spot =
+                lampBesideSeat(room.poly, edges, items, ITEM_INDEX, pick, composed) ??
+                cornerSpots(room.poly, edges, items, ITEM_INDEX, pick, standing)[0] ??
+                null;
+              // Rule 1's spacing, not a lack of floor: nothing to report.
+              if (!spot) return false;
+            } else if (isPlant) {
+              // Corners and walls compete on one score, so a plant can take
+              // the bare end of the room by a window rather than the last
+              // free corner beside everything else.
+              const opts = [
+                ...cornerSpots(room.poly, edges, items, ITEM_INDEX, pick, standing).slice(0, 1),
+                ...wallSpots(room.poly, edges, items, ITEM_INDEX, pick, standing).slice(0, 1),
+              ].sort((a, b) => b.s - a.s);
+              spot = opts[0] ?? null;
+            } else if (pick.mount === 'floor' && (pick.type === 'storage' || pick.type === 'functional')) {
+              spot = wallSpots(room.poly, edges, items, ITEM_INDEX, pick, standing)[0] ?? null;
+            }
+            if (!spot) spot = findBestSpot(st.grid, room.poly, items, ITEM_INDEX, pick, edges, { spreadFrom: standing });
+          } else {
+            spot = findBestSpot(st.grid, room.poly, items, ITEM_INDEX, pick, edges);
+          }
           if (!spot) {
-            skipped++;
+            // Only floor furniture that found no room is worth telling the
+            // user about. A lamp held back by the light spacing, or a cushion
+            // with no free table top, isn't cured by a bigger room — and
+            // counting every candidate lamp tried made one lamp read as "11
+            // didn't fit".
+            if (pick.mount === 'floor' && !isLight(pick)) skipped++;
             return false;
           }
           const it: PlacedItem = {
@@ -1472,6 +1572,7 @@ export const useStore = create<AppState>((set, get) => ({
             rot: spot.rot,
             colorIdx: 0,
           };
+          if (composed.length && pick.mount === 'floor' && !isFlat(pick)) snapToWall(room.poly, edges, items, ITEM_INDEX, it);
           inRoom.push(it);
           items.push(it);
           placed++;
@@ -1492,12 +1593,69 @@ export const useStore = create<AppState>((set, get) => ({
         return tryPlace(pick);
       };
 
-      for (const step of steps) {
+      const runStep = (step: PresetStep) => {
         // Accessory groups are rounded to an odd number; everything else takes
         // the step's count as written.
         const want = step.count ?? 1;
         const count = step.group ? oddCount(want) : want;
         for (let c = 0; c < count; c++) attempt(step, false, false, false, 1, dupFree);
+      };
+      /**
+       * Compose the picked-but-not-placed pieces in `deferred` as a seating
+       * group. Pieces that don't fit the group are dropped (and un-counted),
+       * or — when even the sofa found no wall and `fallback` is set — given
+       * to the general fill instead.
+       */
+      const composeDeferred = (fallback: boolean): PlacedItem[] => {
+        const result = composeLivingGroup(room.poly, edges, items, ITEM_INDEX, deferred);
+        const keep = result ? result.placed : [];
+        const drop = result ? result.dropped : [...deferred];
+        for (const it of drop) {
+          const f = ITEM_INDEX.get(it.itemId)!;
+          const spot = !result && fallback ? findBestSpot(st.grid, room.poly, items, ITEM_INDEX, f, edges) : null;
+          if (spot) {
+            Object.assign(it, spot);
+            items.push(it);
+            placed++;
+            continue;
+          }
+          inRoom.splice(inRoom.indexOf(it), 1);
+          if (f.mount === 'floor' && !isFlat(f)) {
+            floorPieces--;
+            floorArea -= f.w * f.d;
+          }
+          if (fallback) skipped++;
+        }
+        for (const it of keep) items.push(it);
+        placed += keep.length;
+        deferred.length = 0;
+        return keep;
+      };
+      if (composeHere) {
+        // 1. Ceiling lights, 2. pick the seating group, 3. compose it, 4. slide
+        // the light lattice so the pendant hangs over the coffee table, 5. the
+        // rest of the list fills in around it.
+        const isGroupStep = (s: PresetStep) =>
+          LIBRARY.some((f) => f.type === s.type && (!s.kind || f.kind === s.kind || (KIND_SUBSTITUTES[s.kind] ?? []).includes(f.kind)) && isGroupPiece(f));
+        for (const step of steps) if (step.type === 'ceilight') runStep(step);
+        deferGroup = true;
+        for (const step of steps) if (step.type !== 'ceilight' && isGroupStep(step)) runStep(step);
+        deferGroup = false;
+        const keep = composeDeferred(true);
+        composed = keep;
+        const coffee = keep.find((i) => ITEM_INDEX.get(i.itemId)?.kind === 'coffee');
+        if (coffee) relatticeOverTable(room.poly, inRoom, ITEM_INDEX, coffee);
+        for (const step of steps) if (step.type !== 'ceilight' && !isGroupStep(step)) runStep(step);
+        // A big living room gets more greenery: one more plant per 15 m² past
+        // 25 m². The plant placer sends each to the emptiest wall or corner,
+        // which is what keeps the far end of a large room from standing bare.
+        if (composed.length) {
+          const extra = Math.max(0, Math.min(3, Math.floor((roomArea - 25) / 15)));
+          const kinds = ['snake', 'zz', 'fiddle'];
+          for (let k = 0; k < extra; k++) runStep({ type: 'floorplants', kind: kinds[k] });
+        }
+      } else {
+        for (const step of steps) runStep(step);
       }
 
       // Coverage floor. The list above is a fixed count, so a big room came out
@@ -1518,12 +1676,48 @@ export const useStore = create<AppState>((set, get) => ({
       // categories. A 120 m² office runs out of desk-and-chair long before it
       // runs out of floor, and a second bookcase is a better answer than a
       // fifth small desk accessory.
+      const extraTypes = Object.keys(ROOM_EXTRA_KINDS[room.kind] ?? {}) as PresetStep['type'][];
+      // Biggest pieces first. The top-up is chasing a share of the floor under
+      // a piece cap, so a sideboard is worth three consoles; working through
+      // the list in its written order spent the cap on small repeats and left
+      // a large room short.
+      const extrasHere = ROOM_EXTRA_KINDS[room.kind];
+      const largestFor = (step: PresetStep) => {
+        let best = 0;
+        for (const f of LIBRARY) {
+          if (f.type !== step.type || f.mount !== 'floor' || isFlat(f) || !tierUnlocked(f.tier, st.tier)) continue;
+          const ok = step.kind
+            ? f.kind === step.kind
+            : roomKinds.get(step.type)?.has(f.kind) || extrasHere?.[step.type]?.includes(f.kind) || (!extrasHere && !roomKinds.get(step.type)?.size);
+          if (ok) best = Math.max(best, f.w * f.d);
+        }
+        return best;
+      };
       const topUp: PresetStep[] = [
         ...steps,
-        { type: 'seating' },
-        { type: 'tables' },
-        { type: 'storage' },
-      ];
+        ...[...new Set<PresetStep['type']>([...extraTypes, 'seating', 'tables', 'storage'])].map((type) => ({ type })),
+      ]
+        .map((step, i) => ({ step, i, a: largestFor(step) }))
+        .sort((x, y) => y.a - x.a || x.i - y.i)
+        .map((x) => x.step);
+      // A living room past 60 m² is furnished as two zones: a second seating
+      // group (sofa, coffee table, side tables, rug) composed on another wall
+      // before any loose pieces are topped up.
+      if (composed.length && roomArea >= 60 && floorArea < want) {
+        deferGroup = true;
+        for (const step of [
+          { type: 'seating', kind: 'sofa' },
+          { type: 'seating', kind: 'loveseat' },
+          { type: 'tables', kind: 'coffee' },
+          { type: 'tables', kind: 'side' },
+          { type: 'tables', kind: 'side' },
+          { type: 'textiles', kind: 'arearug' },
+        ] as PresetStep[]) {
+          attempt(step, true, false, false, capScale, dupFree);
+        }
+        deferGroup = false;
+        composed = [...composed, ...composeDeferred(false)];
+      }
       let rounds = 0;
       while (floorArea < want && floorPieces < pieceCap && rounds < 12) {
         rounds++;
@@ -1535,19 +1729,57 @@ export const useStore = create<AppState>((set, get) => ({
           // 140 baskets — flat textiles are exempt from the ceiling, and small
           // pieces have no cap, so they piled up without ever tripping a limit.
           if (!FURNITURE_TYPES.has(step.type)) continue;
+          // A composed group is finished: extra seats or tables topped up
+          // around it would stand outside the arrangement.
+          if (composed.length && (step.type === 'seating' || step.type === 'tables')) continue;
           if (attempt(step, true, true, true, capScale, dupFree)) progressed = true;
         }
-        // Nothing in the whole list fits any more — stop rather than spin.
-        if (!progressed) break;
+        // Nothing in the room's own kinds fits any more. Widen once to the
+        // whole category (still the room's own kind of furniture — see
+        // `broadTopUp`), and stop when that stalls too.
+        if (!progressed) {
+          if (broadTopUp) break;
+          broadTopUp = true;
+        }
       }
       // Post-pass: apply the relational design rules (conversation circle,
       // coffee-table gap, nightstands, art placement, rug anchoring, …). It
       // works on this room's items only — a bedroom's bed shouldn't be related
       // to the sofa two rooms away — then the results are copied back by uid.
-      refineLayout(st.grid, room.poly, inRoom, ITEM_INDEX, edges, room.kind);
+      const groupAt = new Map(composed.map((i) => [i.uid, { x: i.x, y: i.y, rot: i.rot }]));
+      refineLayout(st.grid, room.poly, inRoom, ITEM_INDEX, edges, room.kind, { composed: composed.length > 0 });
+      if (groupAt.size) {
+        // The repair passes are for loose pieces; the group keeps its layout.
+        for (const it of inRoom) {
+          const at = groupAt.get(it.uid);
+          if (at) Object.assign(it, at);
+        }
+        // Anything a repair pass slid into the group's space goes elsewhere —
+        // judged with the exact fit, which (unlike the grid) accepts pieces
+        // tucked into corners and against walls off the half-metre lines.
+        const outside = items.filter((o) => o.roomId !== room.id);
+        for (const it of [...inRoom]) {
+          if (groupAt.has(it.uid)) continue;
+          const f = ITEM_INDEX.get(it.itemId)!;
+          if (f.mount !== 'floor' || isFlat(f)) continue;
+          const rest = [...outside, ...inRoom.filter((o) => o.uid !== it.uid)];
+          if (openFit(room.poly, edges, rest, ITEM_INDEX, f, it.x, it.y, it.rot, it.uid)) continue;
+          const spot =
+            ((f.type === 'floorplants' || f.type === 'trees' || f.type === 'floorlamp')
+              ? cornerSpots(room.poly, edges, rest, ITEM_INDEX, f, composed)[0]
+              : undefined) ??
+            wallSpots(room.poly, edges, rest, ITEM_INDEX, f, composed)[0] ??
+            (f.type === 'floorlamp' ? null : findBestSpot(st.grid, room.poly, rest, ITEM_INDEX, f, edges, { spreadFrom: composed }));
+          if (spot) Object.assign(it, spot);
+          else inRoom.splice(inRoom.indexOf(it), 1);
+        }
+      }
       for (const refined of inRoom) {
         const at = items.findIndex((i) => i.uid === refined.uid);
         if (at >= 0) items[at] = refined;
+      }
+      for (let k = items.length - 1; k >= 0; k--) {
+        if (items[k].roomId === room.id && !inRoom.some((i) => i.uid === items[k].uid)) items.splice(k, 1);
       }
     }
     set({ items, selected: null });
