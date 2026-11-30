@@ -844,8 +844,14 @@ function findSurfaceSpot(
     // Cushions line up along the headboard, side by side; the general spread
     // offsets are 26 cm apart, closer than a cushion is wide.
     const head = f.d / 2 - item.d / 2 - 0.12;
+    // Three across a double; a narrow bed (a daybed, a single) takes two.
+    const wide = maxX >= item.w + 0.04;
     const slots: [number, number][] =
-      soft && f.type === 'beds' ? [[0, head], [-(item.w + 0.04), head], [item.w + 0.04, head]] : SPREAD;
+      soft && f.type === 'beds'
+        ? wide
+          ? [[0, head], [-(item.w + 0.04), head], [item.w + 0.04, head]]
+          : [[-maxX, head], [maxX, head]]
+        : SPREAD;
     for (let k = used; k < used + slots.length; k++) {
       const [ox, oy] = slots[k % slots.length];
       const cx = Math.min(Math.max(ox, -maxX), maxX);

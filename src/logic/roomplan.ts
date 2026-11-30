@@ -83,12 +83,20 @@ export function composeBedGroup(
   const doors = edges.filter((e) => e.kind === 'door');
   const center = polyCentroid(poly);
   let best: { score: number; placed: PlacedItem[] } | null = null;
-
+  // The normal standard first; a room too narrow for it gets the bed tucked
+  // into a corner with whatever side access the room allows, which still
+  // beats a bed floating in the middle of the floor.
+  for (const [minSide, minFoot] of [[0.45, 0.6], [0.28, 0.45]]) {
+    if (best) break;
   for (const w of wallsOf(poly, edges)) {
     if (w.kind === 'door') continue;
     if (w.len < bf.w + 0.1) continue;
     const ts = new Set<number>([w.len / 2]);
-    for (let t = bf.w / 2; t <= w.len - bf.w / 2 + 1e-6; t += 0.25) ts.add(Math.round(t * 100) / 100);
+    // Every 25 cm along the wall, plus tucked into either corner (3 cm off the
+    // side wall: a footprint exactly on the outline reads as outside the room).
+    ts.add(bf.w / 2 + 0.03);
+    ts.add(w.len - bf.w / 2 - 0.03);
+    for (let t = bf.w / 2 + 0.03; t <= w.len - bf.w / 2 - 0.03 + 1e-6; t += 0.25) ts.add(Math.round(t * 100) / 100);
     for (const t of ts) {
       const placed: PlacedItem[] = [];
       const put = (p: PlacedItem, lat: number, dep: number, rot: number, flat = false) => {
@@ -101,8 +109,10 @@ export function composeBedGroup(
       if (!put(bed, 0, WALL_GAP + bf.d / 2, rot)) continue;
       let score = 0;
       // Room to walk round the foot of the bed.
-      const foot = rayToPoly(poly, at(w, t, WALL_GAP + bf.d + 0.01), w.n);
-      if (foot < 0.6) continue;
+      // Measured from the wall, inside the room: a ray started past the foot
+      // can start outside a shallow room and report nonsense.
+      const foot = rayToPoly(poly, at(w, t, 0.01), w.n) - 0.01 - (WALL_GAP + bf.d);
+      if (foot < minFoot) continue;
       score += clamp01((foot - 0.6) / 0.6);
       // Nightstands flush with the head wall, one each side.
       const sides = [1, -1];
@@ -117,11 +127,17 @@ export function composeBedGroup(
         }
       }
       // Room to get into bed on at least one side.
+      const mid = at(w, t, WALL_GAP + bf.d * 0.6);
       const sideRoom = Math.max(
-        rayToPoly(poly, at(w, t + bf.w / 2 + 0.01, WALL_GAP + bf.d * 0.6), w.u),
-        rayToPoly(poly, at(w, t - bf.w / 2 - 0.01, WALL_GAP + bf.d * 0.6), { x: -w.u.x, y: -w.u.y }),
+        rayToPoly(poly, mid, w.u) - bf.w / 2,
+        rayToPoly(poly, mid, { x: -w.u.x, y: -w.u.y }) - bf.w / 2,
       );
-      if (sideRoom < 0.5) continue;
+      // In a narrow room the bed goes into the corner with one side open;
+      // 45 cm is tight but it's how a 2 m-wide room is furnished.
+      if (sideRoom < minSide) continue;
+      // One usable side beats two useless slivers: in a narrow room this pulls
+      // the bed into the corner.
+      score += 2 * clamp01(sideRoom / 0.6);
       // Bench across the foot, when it still leaves a walkway beyond it.
       if (bench) {
         const f = F(bench);
@@ -135,7 +151,15 @@ export function composeBedGroup(
           const deep = turn === 0 ? f.d : f.w;
           if (across < bf.w) continue;
           const near = WALL_GAP + bf.d / 3;
-          if (put(rug, 0, near + deep / 2, (rot + turn) % 360, true)) {
+          // Centred on the bed if it fits, otherwise nudged in from a wall.
+          let laid = false;
+          for (const lat of [0, 0.1, -0.1, 0.2, -0.2, 0.3, -0.3, 0.45, -0.45]) {
+            if (put(rug, lat, near + deep / 2, (rot + turn) % 360, true)) {
+              laid = true;
+              break;
+            }
+          }
+          if (laid) {
             score += 1;
             break;
           }
@@ -144,15 +168,16 @@ export function composeBedGroup(
       // A solid wall behind the headboard, never a window; away from the door.
       score += w.kind === 'wall' ? 3 : -2;
       if (doors.length) {
-        const mid = at(w, t, WALL_GAP + bf.d / 2);
-        score += 0.8 * clamp01(Math.min(...doors.map((d) => distPointSeg(mid, d.a, d.b))) / 3);
+        const mid2 = at(w, t, WALL_GAP + bf.d / 2);
+        score += 0.8 * clamp01(Math.min(...doors.map((d) => distPointSeg(mid2, d.a, d.b))) / 3);
       }
       score -= 0.6 * Math.abs(t - w.len / 2) / (w.len / 2 + 1e-6);
-      const mid = at(w, t, WALL_GAP + bf.d / 2);
-      score -= 0.1 * Math.hypot(mid.x - center.x, mid.y - center.y);
+      const mid3 = at(w, t, WALL_GAP + bf.d / 2);
+      score -= 0.1 * Math.hypot(mid3.x - center.x, mid3.y - center.y);
       score += Math.random() * 0.05;
       if (!best || score > best.score) best = { score, placed };
     }
+  }
   }
   return finish(pieces, best?.placed ?? null);
 }

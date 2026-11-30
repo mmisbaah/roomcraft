@@ -36,6 +36,8 @@ const SHAPES: Shape[] = [
   // The bedroom from the screenshot: 7.73 x 4.02, window bottom, door right.
   { name: 'bed 7.73x4.02', kind: 'bedroom', poly: rect(7.73, 4.02), open: ['wall', 'door', 'window', 'wall'] },
   { name: 'bed 4x3.5', kind: 'bedroom', poly: rect(4, 3.5), open: ['window', 'wall', 'wall', 'door'] },
+  // The narrow one from the second screenshot: 12 m², about 5.77 x 2.08.
+  { name: 'bed narrow 5.77x2.08', kind: 'bedroom', poly: rect(5.77, 2.08), open: ['wall', 'door', 'window', 'wall'] },
   { name: 'bed 5x4.5', kind: 'bedroom', poly: rect(5, 4.5), open: ['wall', 'window', 'door', 'wall'] },
   { name: 'bed L', kind: 'bedroom', poly: L(6, 3, 3.5, 5.5), open: ['window', 'wall', 'wall', 'door', 'wall', 'wall'] },
   { name: 'guest 4.5x3.5', kind: 'guest', poly: rect(4.5, 3.5), open: ['wall', 'wall', 'window', 'door'] },
@@ -92,10 +94,10 @@ const gapBetween = (a: PlacedItem, b: PlacedItem) => {
  * The room edge directly behind a piece (opposite its front), and how far its
  * back is from it — Infinity when its back faces no wall at all.
  */
-function backWall(poly: Vec2[], kinds: EdgeKind[], it: PlacedItem): { gap: number; kind: EdgeKind | null } {
+function backWall(poly: Vec2[], kinds: EdgeKind[], it: PlacedItem): { gap: number; kind: EdgeKind | null; len: number } {
   const b = box(it);
   const fr = front(it.rot);
-  let best = { gap: Infinity, kind: null as EdgeKind | null };
+  let best = { gap: Infinity, kind: null as EdgeKind | null, len: 0 };
   for (let i = 0; i < poly.length; i++) {
     const a = poly[i];
     const c = poly[(i + 1) % poly.length];
@@ -106,13 +108,13 @@ function backWall(poly: Vec2[], kinds: EdgeKind[], it: PlacedItem): { gap: numbe
       const hi = Math.max(a.x, c.x);
       if (Math.min(b.x1, hi) - Math.max(b.x0, lo) < (b.x1 - b.x0) * 0.5) continue;
       const g = fr.y > 0 ? b.y0 - a.y : a.y - b.y1; // wall behind = opposite the front
-      if (g >= -0.02 && g < best.gap) best = { gap: g, kind: kinds[i] ?? 'wall' };
+      if (g >= -0.02 && g < best.gap) best = { gap: g, kind: kinds[i] ?? 'wall', len: hi - lo };
     } else if (vert && Math.abs(fr.x) > 0.5) {
       const lo = Math.min(a.y, c.y);
       const hi = Math.max(a.y, c.y);
       if (Math.min(b.y1, hi) - Math.max(b.y0, lo) < (b.y1 - b.y0) * 0.5) continue;
       const g = fr.x > 0 ? b.x0 - a.x : a.x - b.x1;
-      if (g >= -0.02 && g < best.gap) best = { gap: g, kind: kinds[i] ?? 'wall' };
+      if (g >= -0.02 && g < best.gap) best = { gap: g, kind: kinds[i] ?? 'wall', len: hi - lo };
     }
   }
   return best;
@@ -188,7 +190,9 @@ for (const shape of SHAPES) {
         check('headboard against a wall', bw.gap <= 0.1, `${where}: gap ${bw.gap.toFixed(2)}`);
         check('headboard on a solid wall', bw.kind === 'wall', `${where}: ${bw.kind}`);
         const stands = items.filter((i) => of(i).kind === 'nightstand');
-        check('nightstands come as a pair', stands.length >= 2 || shape.kind !== 'bedroom', `${where}: ${stands.length}`);
+        // A pair, wherever the head wall has room for one either side.
+        const roomForPair = bw.len >= of(bed).w + 2 * 0.55;
+        check('nightstands come as a pair', stands.length >= 2 || shape.kind !== 'bedroom' || !roomForPair, `${where}: ${stands.length}`);
         const bf = front(bed.rot);
         for (const ns of stands) {
           const rel = { x: ns.x - bed.x, y: ns.y - bed.y };

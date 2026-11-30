@@ -1658,7 +1658,9 @@ export const useStore = create<AppState>((set, get) => ({
           // Extras the room simply has no walkway for — an island and its
           // stools, a bench at the foot of the bed, filler cabinets, a tall
           // pantry — are left out without apologising for it.
-          const optional = ['island', 'peninsula', 'stool', 'basecab', 'drawerbank', 'pantry', 'bench'].includes(f.kind);
+          // A nightstand with no room beside the bed is left out too: one
+          // across the room from the bed is no use to anyone.
+          const optional = ['island', 'peninsula', 'stool', 'basecab', 'drawerbank', 'pantry', 'bench', 'nightstand'].includes(f.kind);
           if (fallback && f.mount === 'floor' && !isFlat(f) && !optional) skipped++;
         }
         for (const it of keep) items.push(it);
