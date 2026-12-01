@@ -15,10 +15,14 @@ const check = (name, ok, detail = '') => {
   console.log(ok ? 'PASS' : 'FAIL', name, detail);
 };
 
+// LIVE=https://… runs against a deployed site instead of the dev server (the
+// challenge entry/vote is skipped there, so no test entry appears publicly).
+const LIVE = process.env.LIVE;
+
 (async () => {
-  const server = await createServer({ root: ROOT, logLevel: 'error', server: { port: 5520, strictPort: false } });
-  await server.listen();
-  const base = server.resolvedUrls.local[0];
+  const server = LIVE ? null : await createServer({ root: ROOT, logLevel: 'error', server: { port: 5520, strictPort: false } });
+  if (server) await server.listen();
+  const base = LIVE || server.resolvedUrls.local[0];
   const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
   const errors = [];
   const page = async (ctxOpts = {}) => {
@@ -83,6 +87,9 @@ const check = (name, ok, detail = '') => {
     check("what's new: dot clears once seen", (await p.locator('.dot-wrap .dot').count()) === 0);
     await p.getByRole('button', { name: '🏆' }).click();
     await p.waitForTimeout(500);
+    if (LIVE) {
+      check('challenge: this week’s brief and entries load', (await p.locator('.brief h3').count()) === 1 && !(await p.locator('.drawer .error').count()));
+    } else {
     await p.getByRole('textbox', { name: /Your name/ }).fill('Sam');
     await p.getByRole('button', { name: /Enter my current plan/ }).click();
     await p.locator('.drawer .variant').first().waitFor({ timeout: 15000 }).catch(() => {});
@@ -90,6 +97,7 @@ const check = (name, ok, detail = '') => {
     await p.locator('.drawer .variant').first().getByRole('button', { name: /Vote/ }).click();
     await p.waitForTimeout(500);
     check('challenge: voting counts', (await p.locator('.drawer .variant').first().innerText()).includes('1 vote'));
+    }
     await p.locator('.drawer .modal-x, .modal .modal-x').first().click();
 
     // 5. Partner: invite link → comment + save layout + vote; owner sees it by sync
@@ -179,7 +187,7 @@ const check = (name, ok, detail = '') => {
   }
   check('no runtime errors', errors.length === 0, errors.slice(0, 3).join(' | '));
   await browser.close();
-  await server.close();
+  if (server) await server.close();
   const bad = results.filter((r) => !r.ok).length;
   console.log(bad ? `${bad} FAILED` : `ALL ${results.length} PASSED`);
   process.exit(bad ? 1 : 0);
