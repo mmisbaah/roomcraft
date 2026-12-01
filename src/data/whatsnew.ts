@@ -9,6 +9,14 @@ export interface NewsItem {
 
 export const NEWS: NewsItem[] = [
   {
+    id: '2026-12-b',
+    date: 'December 2026',
+    title: 'AI Fill hangs the doors',
+    body:
+      'Every doorway now gets a real door when you run AI Fill, on every plan including Free: a double door into a big living room, ' +
+      'a slimmer one where two rooms share only a short stretch of wall. The wall either side stays solid, so a door no longer sits in a hole the width of the room.',
+  },
+  {
     id: '2026-12-a',
     date: 'December 2026',
     title: 'Plan together, shop the look, walk through it',

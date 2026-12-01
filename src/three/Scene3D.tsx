@@ -15,9 +15,13 @@ import { orbitBy, panBy, recenter, zoomBy, type NavBounds } from './viewNav';
 import { WalkCam, walkBy, walkStart, type WalkState } from './Walk';
 import { selectActiveRoom } from '../store';
 import { useVisualPrefs, type FloorFinish, type WallFinish } from '../lib/visualPrefs';
+import { doorSpans, solidBetween, type DoorSpan } from '../logic/doors';
+import { ITEM_INDEX } from '../data/items';
 
 const WALL_H = CEIL_H;
 const WALL_T = 0.12;
+/** Top of a door opening; above it the wall closes over as a head. */
+const DOOR_HEAD = 2.1;
 
 const BASE = (import.meta as any).env?.BASE_URL ?? './';
 const finishLoader = new TextureLoader();
@@ -120,10 +124,13 @@ function WallSegment({
   a,
   b,
   kind,
+  spans = [],
 }: {
   a: Vec2;
   b: Vec2;
   kind: EdgeKind;
+  /** Where doors stand in a door edge; the rest of the edge stays wall. */
+  spans?: DoorSpan[];
 }) {
   // 2D (x, y) maps to 3D (x, 0, -y) so the top-down 2D view matches.
   const ax = a.x;
@@ -164,7 +171,36 @@ function WallSegment({
           </mesh>
         </>
       )}
-      {kind === 'door' && (
+      {kind === 'door' && spans.length > 0 && (
+        <>
+          {solidBetween(len, spans).map((w, i) => (
+            <mesh key={`w${i}`} position={[(w.t0 + w.t1) / 2 - len / 2, WALL_H / 2, 0]} castShadow receiveShadow>
+              <boxGeometry args={[w.t1 - w.t0, WALL_H, WALL_T]} />
+              <WallMaterial w={w.t1 - w.t0} h={WALL_H} />
+            </mesh>
+          ))}
+          {spans.map((sp, i) => {
+            const sw = sp.t1 - sp.t0;
+            const cx = (sp.t0 + sp.t1) / 2 - len / 2;
+            const head = WALL_H - DOOR_HEAD;
+            return (
+              <group key={`d${i}`} position={[cx, 0, 0]}>
+                <mesh position={[0, DOOR_HEAD + head / 2, 0]} castShadow receiveShadow>
+                  <boxGeometry args={[sw, head, WALL_T]} />
+                  <WallMaterial w={sw} h={head} />
+                </mesh>
+                {[-1, 1].map((s) => (
+                  <mesh key={s} position={[(s * sw) / 2 + s * 0.03, DOOR_HEAD / 2, 0]} castShadow>
+                    <boxGeometry args={[0.06, DOOR_HEAD, WALL_T + 0.02]} />
+                    <meshStandardMaterial color="#d9d2c5" roughness={0.85} />
+                  </mesh>
+                ))}
+              </group>
+            );
+          })}
+        </>
+      )}
+      {kind === 'door' && spans.length === 0 && (
         <>
           <mesh position={[0, 2.4, 0]} castShadow receiveShadow>
             <boxGeometry args={[len, 0.6, WALL_T]} />
@@ -486,12 +522,13 @@ export default function Scene3D() {
               a={a}
               b={r.poly[(i + 1) % r.poly.length]}
               kind={r.openings[i] ?? 'wall'}
+              spans={(r.openings[i] ?? 'wall') === 'door' ? doorSpans(a, r.poly[(i + 1) % r.poly.length], items, ITEM_INDEX) : undefined}
             />
           )),
         )}
         {/* free-built partitions (🧱 tool) */}
         {walls.map((w) => (
-          <WallSegment key={w.id} a={w.a} b={w.b} kind={w.kind} />
+          <WallSegment key={w.id} a={w.a} b={w.b} kind={w.kind} spans={w.kind === 'door' ? doorSpans(w.a, w.b, items, ITEM_INDEX) : undefined} />
         ))}
         <Suspense fallback={null}>
           {items.map((p) => (

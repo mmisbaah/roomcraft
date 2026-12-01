@@ -13,6 +13,7 @@ import { ITEM_INDEX } from '../data/items';
 import type { EdgeKind, FurnItem, PlacedItem, Room, Vec2 } from '../types';
 import { TYPE_ICON } from '../types';
 import { ROOM_LABEL } from '../logic/placement';
+import { doorSpans, solidBetween } from '../logic/doors';
 
 const PAD = 56;
 /** Fixed px-per-meter while drawing so clicks map predictably to the room. */
@@ -610,6 +611,38 @@ export default function Canvas2D() {
         ctx.lineTo(x2, y2);
         ctx.stroke();
         ctx.setLineDash([]);
+      } else if (kind === 'door' && committed && doorSpans(a, b, st.items, ITEM_INDEX).length) {
+        // A door stands in this opening: wall either side, a gap only where
+        // the door is. The door itself draws its leaf and swing on top.
+        const len = Math.hypot(b.x - a.x, b.y - a.y) || 1;
+        const at = (t: number) => [sx(a.x + ((b.x - a.x) * t) / len), sy(a.y + ((b.y - a.y) * t) / len)];
+        const spans = doorSpans(a, b, st.items, ITEM_INDEX);
+        ctx.strokeStyle = hovered ? '#4f6df5' : EDGE_KIND_COLOR.wall;
+        ctx.lineWidth = hovered ? 8 : 6;
+        for (const w of solidBetween(len, spans)) {
+          const [p1x, p1y] = at(w.t0);
+          const [p2x, p2y] = at(w.t1);
+          ctx.beginPath();
+          ctx.moveTo(p1x, p1y);
+          ctx.lineTo(p2x, p2y);
+          ctx.stroke();
+        }
+        const ddx = x2 - x1;
+        const ddy = y2 - y1;
+        const dl = Math.hypot(ddx, ddy) || 1;
+        const jx = (-ddy / dl) * 7;
+        const jy = (ddx / dl) * 7;
+        ctx.strokeStyle = EDGE_KIND_COLOR.door;
+        ctx.lineWidth = 4;
+        for (const sp of spans) {
+          for (const t of [sp.t0, sp.t1]) {
+            const [px, py] = at(t);
+            ctx.beginPath();
+            ctx.moveTo(px - jx, py - jy);
+            ctx.lineTo(px + jx, py + jy);
+            ctx.stroke();
+          }
+        }
       } else if (kind === 'door') {
         // gap with jambs
         ctx.strokeStyle = '#eef1f6';

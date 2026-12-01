@@ -178,6 +178,29 @@ for (const shape of SHAPES) {
           check('cushions only on beds', !!under && of(under).type === 'beds', `${where}: ${of(s).name} on ${under ? of(under).name : 'nothing'}`);
       }
 
+      // Every door opening gets a door, lying along the wall, inside it, swinging in.
+      const doors = items.filter((i) => of(i).type === 'doors');
+      poly.forEach((a, k) => {
+        if ((kinds[k] ?? 'wall') !== 'door') return;
+        const b = poly[(k + 1) % poly.length];
+        const len = Math.hypot(b.x - a.x, b.y - a.y);
+        const inEdge = doors.filter((d) => distSeg(d, a, b) <= 0.1);
+        check('every door opening has a door', inEdge.length === 1, `${where}: edge ${k} has ${inEdge.length}`);
+        for (const d of inEdge) {
+          const f = of(d);
+          const fr = front(d.rot);
+          const u = { x: (b.x - a.x) / len, y: (b.y - a.y) / len };
+          check('door leaf lies along its wall', Math.abs(fr.x * u.x + fr.y * u.y) < 0.01, `${where}: rot ${d.rot}`);
+          check('door fits between the corners', f.w <= len - 0.2, `${where}: ${f.name} ${f.w} in ${len.toFixed(2)}`);
+          const c = poly.reduce((s, p) => ({ x: s.x + p.x / poly.length, y: s.y + p.y / poly.length }), { x: 0, y: 0 });
+          check('door swings into the room', fr.x * (c.x - d.x) + fr.y * (c.y - d.y) > 0, where);
+        }
+      });
+      check('no stray doors', doors.every((d) => poly.some((a, k) => (kinds[k] ?? 'wall') === 'door' && distSeg(d, a, poly[(k + 1) % poly.length]) <= 0.1)), where);
+      for (const d of doors)
+        for (const it of solid)
+          check('nothing stands in a doorway', Math.hypot(it.x - d.x, it.y - d.y) > 0.5, `${where}: ${of(it).name}`);
+
       if (shape.kind !== 'kitchen') {
         // ---- bedroom
         const bed = items.find((i) => of(i).type === 'beds');

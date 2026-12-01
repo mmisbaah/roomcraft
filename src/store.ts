@@ -72,6 +72,7 @@ import { composeLivingGroup, cornerSpots, isGroupPiece, lampBesideSeat, openFit,
 import { composeBedGroup, composeKitchen, isBedGroupPiece, isKitchenGroupPiece, isOverRunPiece, spotOverRun } from './logic/roomplan';
 import { activateLicense, getLicense, startCheckout } from './lib/checkout';
 import { CLEARANCE, RULES } from './logic/rules';
+import { planDoors } from './logic/doors';
 import type {
   BuiltWall,
   EdgeKind,
@@ -1886,6 +1887,16 @@ export const useStore = create<AppState>((set, get) => ({
       }
       for (let k = items.length - 1; k >= 0; k--) {
         if (items[k].roomId === room.id && !inRoom.some((i) => i.uid === items[k].uid)) items.splice(k, 1);
+      }
+      // Hang a door in every door opening. They go in last and outside the
+      // floor budget: a door is part of the room's shell, not furniture, and
+      // its swing zone was already kept clear by the grid.
+      const facing = st.rooms
+        .filter((r) => r.id !== room.id)
+        .flatMap((r) => r.poly.map((a, k) => ({ a, b: r.poly[(k + 1) % r.poly.length], kind: r.openings[k] ?? 'wall' })))
+        .filter((e) => e.kind === 'door');
+      for (const d of planDoors(room.poly, edges, room.id, room.kind, items, LIBRARY, ITEM_INDEX, fillTier, nextUid, facing)) {
+        items.push(d);
       }
     }
     set({ items, selected: null });

@@ -923,7 +923,7 @@ const DOORS = build('doors', 'opening', { c: [...WOOD, ...LIGHT, ...WOOD_DARK], 
   { n: 'Loft Door', k: 'loft', s: 'Industrial', w: 0.9, d: 0.06, h: 2.05, sp: { leaves: 1, panel: 4, industrial: true } },
   { n: 'Single Garage Door', k: 'garage', s: 'Commercial', w: 2.4, d: 0.08, h: 2.1, sp: { leaves: 1, panel: 4, ribs: true, industrial: true } },
   { n: 'Double Garage Door', k: 'garage2', s: 'Commercial', w: 4.2, d: 0.08, h: 2.1, sp: { leaves: 2, panel: 4, ribs: true, industrial: true } },
-  { n: 'Interior Flush Door', k: 'flush', s: 'Plain', w: 0.8, d: 0.04, h: 2.04, sp: { leaves: 1, flush: true } },
+  { n: 'Interior Flush Door', k: 'flush', s: 'Plain', t: 'free', w: 0.8, d: 0.04, h: 2.04, sp: { leaves: 1, flush: true } },
   { n: 'Reveal Door', k: 'reveal', s: 'Contemporary', w: 0.9, d: 0.05, h: 2.05, sp: { leaves: 1, reveal: true } },
 ]);
 
