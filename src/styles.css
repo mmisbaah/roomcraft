@@ -1212,6 +1212,91 @@ kbd {
   background: #4f6bed;
   color: #fff;
 }
+.view-mover {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px;
+  background: rgba(255, 255, 255, 0.94);
+  border: 1px solid var(--line, #e2e6ee);
+  border-radius: 16px;
+  box-shadow: 0 6px 20px rgba(20, 30, 60, 0.12);
+  z-index: 2;
+  user-select: none;
+  touch-action: none;
+}
+.vm-pad {
+  position: relative;
+  width: 112px;
+  height: 112px;
+  border-radius: 50%;
+  background: radial-gradient(circle, #f4f6fb 0 38%, #e9edf5 39% 100%);
+  border: 1px solid #dfe4ee;
+}
+.vm-arrow {
+  position: absolute;
+  width: 26px;
+  height: 26px;
+  margin: -13px 0 0 -13px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: #4b5563;
+  font-size: 12px;
+  line-height: 26px;
+  padding: 0;
+  cursor: pointer;
+  touch-action: none;
+}
+.vm-arrow:hover { background: #dde3f0; color: #2b3a8f; }
+.vm-arrow:active { background: #4f6bed; color: #fff; }
+.vm-n { left: 50%; top: 15px; }
+.vm-s { left: 50%; top: 97px; }
+.vm-w { left: 15px; top: 50%; }
+.vm-e { left: 97px; top: 50%; }
+.vm-ne { left: 85px; top: 27px; font-size: 9px; }
+.vm-nw { left: 27px; top: 27px; font-size: 9px; }
+.vm-se { left: 85px; top: 85px; font-size: 9px; }
+.vm-sw { left: 27px; top: 85px; font-size: 9px; }
+.vm-knob {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: #4f6bed;
+  box-shadow: 0 2px 8px rgba(40, 60, 160, 0.35), inset 0 -2px 0 rgba(0, 0, 0, 0.15);
+  cursor: grab;
+  touch-action: none;
+}
+.vm-knob:active { cursor: grabbing; }
+.vm-side {
+  display: grid;
+  grid-template-columns: 30px;
+  gap: 4px;
+}
+.vm-side button {
+  width: 30px;
+  height: 22px;
+  border: 1px solid #dfe4ee;
+  border-radius: 7px;
+  background: #fff;
+  color: #374151;
+  font-size: 13px;
+  line-height: 1;
+  padding: 0;
+  cursor: pointer;
+  touch-action: none;
+}
+.vm-side button:hover { background: #eef1f8; }
+.vm-side button:active { background: #4f6bed; color: #fff; }
+@media (max-width: 720px) {
+  .view-mover { transform: scale(0.85); transform-origin: bottom right; right: 8px; bottom: 64px; }
+}
 .finishes-panel {
   position: absolute;
   left: 12px;

@@ -10,6 +10,8 @@ import { objectHotkey } from '../logic/hotkeys';
 import { useStore } from '../store';
 import { content3DRef, camera3DRef } from '../refs';
 import { Furniture, CEIL_H } from './Furniture';
+import ViewMover from './ViewMover';
+import { panBy, type NavBounds } from './viewNav';
 import { useVisualPrefs, type FloorFinish, type WallFinish } from '../lib/visualPrefs';
 
 const WALL_H = CEIL_H;
@@ -237,6 +239,18 @@ export default function Scene3D() {
   const pan3d = useVisualPrefs((s) => s.pan3d);
   const setPan3d = useVisualPrefs((s) => s.setPan3d);
   const controlsRef = useRef<(() => any) | null>(null);
+  // Where the view may wander: the plan's extent plus 3 m all round, in 3D
+  // world coordinates (plan y runs along -z).
+  const navBounds = useMemo<NavBounds>(() => {
+    const pts = rooms.flatMap((r) => r.poly);
+    if (!pts.length) return { minX: -10, maxX: 10, minZ: -10, maxZ: 10 };
+    const xs = pts.map((p) => p.x);
+    const zs = pts.map((p) => -p.y);
+    const m = 3;
+    return { minX: Math.min(...xs) - m, maxX: Math.max(...xs) + m, minZ: Math.min(...zs) - m, maxZ: Math.max(...zs) + m };
+  }, [rooms]);
+  const navBoundsRef = useRef(navBounds);
+  navBoundsRef.current = navBounds;
 
   // Keyboard: arrows/WASD nudge the selection, R rotates, Del removes —
   // the same shortcuts as the 2D view (which unmounts while 3D is shown).
@@ -289,13 +303,7 @@ export default function Scene3D() {
         if (controls && dir && !useStore.getState().selected && !e.metaKey && !e.ctrlKey && !e.altKey) {
           e.preventDefault();
           const k = e.shiftKey ? 1.5 : 0.5;
-          const mx = (right.x * dir[0] + fwd.x * dir[1]) * k;
-          const mz = (right.z * dir[0] + fwd.z * dir[1]) * k;
-          controls.target.x += mx;
-          controls.target.z += mz;
-          cam.position.x += mx;
-          cam.position.z += mz;
-          controls.update();
+          panBy(cam, controls, dir[0] * k, dir[1] * k, navBoundsRef.current);
           return;
         }
       }
@@ -392,6 +400,12 @@ export default function Scene3D() {
         touches={pan3d ? { ONE: TOUCH.PAN, TWO: TOUCH.DOLLY_ROTATE } : { ONE: TOUCH.ROTATE, TWO: TOUCH.DOLLY_PAN }}
       />
     </Canvas>
+    <ViewMover
+      getCamera={() => camera3DRef.current}
+      getControls={() => controlsRef.current?.() ?? null}
+      bounds={navBounds}
+      center={{ x: c.x, z: -c.y }}
+    />
     <div className="nav3d" role="group" aria-label="3D navigation">
       <button className={pan3d ? '' : 'on'} onClick={() => setPan3d(false)} title="Drag to rotate (right-drag or Shift-drag pans)">
         🔄 Rotate
