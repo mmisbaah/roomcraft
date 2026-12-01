@@ -36,7 +36,8 @@
     "verify:models": "node scripts/furniture/optimize.mjs --audit-only",
     "test:assets": "node scripts/furniture/e2e.cjs scripts/furniture/out/e2e",
     "marketing": "python3 scripts/furniture/render_marketing.py && node make-icon.cjs",
-    "deploy:cloudflare": "node scripts/deploy-cloudflare.mjs"
+    "deploy:cloudflare": "node scripts/deploy-cloudflare.mjs",
+    "test:home": "esbuild test-home.ts --bundle --platform=node --format=cjs --outfile=test-home.cjs --log-level=error && node test-home.cjs"
   },
   "dependencies": {
     "@react-three/drei": "^10.7.9",

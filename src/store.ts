@@ -72,7 +72,7 @@ import { composeLivingGroup, cornerSpots, isGroupPiece, lampBesideSeat, openFit,
 import { composeBedGroup, composeKitchen, isBedGroupPiece, isKitchenGroupPiece, isOverRunPiece, spotOverRun } from './logic/roomplan';
 import { activateLicense, getLicense, startCheckout } from './lib/checkout';
 import { CLEARANCE, RULES } from './logic/rules';
-import { planDoors } from './logic/doors';
+import { planHome } from './logic/home';
 import type {
   BuiltWall,
   EdgeKind,
@@ -1317,7 +1317,26 @@ export const useStore = create<AppState>((set, get) => ({
     // Filling one room keeps every other room's furniture where it is.
     const items: PlacedItem[] = opts.roomId ? st.items.filter((i) => i.roomId !== opts.roomId) : [];
 
-    for (const room of st.rooms) {
+    // The home first, then its rooms. Doors are planned across the whole plan —
+    // every room reachable from the front door, bedrooms off the hall rather
+    // than through each other, open archways between living spaces — and door
+    // edges nothing uses are closed. Furniture then keeps clear of each actual
+    // doorway rather than of whole walls that were only marked as doors.
+    const home = planHome(st.rooms, items, LIBRARY, ITEM_INDEX, fillTier, nextUid, opts.roomId);
+    const fillGrid = buildGridFor(home.rooms.map((r) => r.poly));
+    for (const w of st.walls) blockWall(fillGrid, w.a, w.b);
+    for (const w of st.walls) if (w.kind === 'door') blockWall(fillGrid, w.a, w.b, CLEARANCE.doorApproach);
+    for (const c of home.clear) blockWall(fillGrid, c.a, c.b, c.margin);
+    // Doors kept from rooms not being refilled keep their swing clear too.
+    for (const d of items) {
+      const f = ITEM_INDEX.get(d.itemId);
+      if (f?.type !== 'doors') continue;
+      const r = (d.rot * Math.PI) / 180;
+      const hw = f.w / 2 + 0.1;
+      blockWall(fillGrid, { x: d.x - Math.cos(r) * hw, y: d.y - Math.sin(r) * hw }, { x: d.x + Math.cos(r) * hw, y: d.y + Math.sin(r) * hw }, 0.91);
+    }
+
+    for (const room of home.rooms) {
       if (opts.roomId && room.id !== opts.roomId) continue;
       // The description is read alongside the room's purpose, so "small galley
       // for two, opens to the lounge" narrows the objects the way the purpose
@@ -1648,9 +1667,9 @@ export const useStore = create<AppState>((set, get) => ({
               spot = spotOverRun(room.poly, edges, items, ITEM_INDEX, pick);
               if (!spot) return false;
             }
-            if (!spot) spot = findBestSpot(st.grid, room.poly, items, ITEM_INDEX, pick, edges, { spreadFrom: standing });
+            if (!spot) spot = findBestSpot(fillGrid, room.poly, items, ITEM_INDEX, pick, edges, { spreadFrom: standing });
           } else {
-            spot = findBestSpot(st.grid, room.poly, items, ITEM_INDEX, pick, edges);
+            spot = findBestSpot(fillGrid, room.poly, items, ITEM_INDEX, pick, edges);
           }
           if (!spot) {
             // Only floor furniture that found no room is worth telling the
@@ -1711,7 +1730,7 @@ export const useStore = create<AppState>((set, get) => ({
         const drop = result ? result.dropped : [...deferred];
         for (const it of drop) {
           const f = ITEM_INDEX.get(it.itemId)!;
-          const spot = !result && fallback ? findBestSpot(st.grid, room.poly, items, ITEM_INDEX, f, edges) : null;
+          const spot = !result && fallback ? findBestSpot(fillGrid, room.poly, items, ITEM_INDEX, f, edges) : null;
           if (spot) {
             Object.assign(it, spot);
             items.push(it);
@@ -1854,7 +1873,7 @@ export const useStore = create<AppState>((set, get) => ({
       // works on this room's items only — a bedroom's bed shouldn't be related
       // to the sofa two rooms away — then the results are copied back by uid.
       const groupAt = new Map(composed.map((i) => [i.uid, { x: i.x, y: i.y, rot: i.rot }]));
-      refineLayout(st.grid, room.poly, inRoom, ITEM_INDEX, edges, room.kind, { composed: composed.length > 0 });
+      refineLayout(fillGrid, room.poly, inRoom, ITEM_INDEX, edges, room.kind, { composed: composed.length > 0 });
       if (groupAt.size) {
         // The repair passes are for loose pieces; the group keeps its layout.
         for (const it of inRoom) {
@@ -1876,7 +1895,7 @@ export const useStore = create<AppState>((set, get) => ({
               ? cornerSpots(room.poly, edges, rest, ITEM_INDEX, f, composed)[0]
               : undefined) ??
             wallSpots(room.poly, edges, rest, ITEM_INDEX, f, composed)[0] ??
-            (f.type === 'floorlamp' ? null : findBestSpot(st.grid, room.poly, rest, ITEM_INDEX, f, edges, { spreadFrom: composed }));
+            (f.type === 'floorlamp' ? null : findBestSpot(fillGrid, room.poly, rest, ITEM_INDEX, f, edges, { spreadFrom: composed }));
           if (spot) Object.assign(it, spot);
           else inRoom.splice(inRoom.indexOf(it), 1);
         }
@@ -1888,18 +1907,9 @@ export const useStore = create<AppState>((set, get) => ({
       for (let k = items.length - 1; k >= 0; k--) {
         if (items[k].roomId === room.id && !inRoom.some((i) => i.uid === items[k].uid)) items.splice(k, 1);
       }
-      // Hang a door in every door opening. They go in last and outside the
-      // floor budget: a door is part of the room's shell, not furniture, and
-      // its swing zone was already kept clear by the grid.
-      const facing = st.rooms
-        .filter((r) => r.id !== room.id)
-        .flatMap((r) => r.poly.map((a, k) => ({ a, b: r.poly[(k + 1) % r.poly.length], kind: r.openings[k] ?? 'wall' })))
-        .filter((e) => e.kind === 'door');
-      for (const d of planDoors(room.poly, edges, room.id, room.kind, items, LIBRARY, ITEM_INDEX, fillTier, nextUid, facing)) {
-        items.push(d);
-      }
     }
-    set({ items, selected: null });
+    items.push(...home.doors);
+    set({ items, rooms: home.rooms, grid: makeGrid(home.rooms, st.walls), selected: null });
     if (opts.quiet) return;
     const rooms = opts.roomId ? 1 : st.rooms.length;
     const notes: string[] = [];

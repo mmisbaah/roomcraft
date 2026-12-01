@@ -16,9 +16,11 @@ import { WalkCam, walkBy, walkStart, type WalkState } from './Walk';
 import { selectActiveRoom } from '../store';
 import { useVisualPrefs, type FloorFinish, type WallFinish } from '../lib/visualPrefs';
 import { doorSpans, solidBetween, type DoorSpan } from '../logic/doors';
+import { wallPieces } from '../logic/home';
 import { ITEM_INDEX } from '../data/items';
 
-const WALL_H = CEIL_H;
+const WALL_H_BASE = CEIL_H;
+const WALL_H = WALL_H_BASE;
 const WALL_T = 0.12;
 /** Top of a door opening; above it the wall closes over as a head. */
 const DOOR_HEAD = 2.1;
@@ -125,13 +127,21 @@ function WallSegment({
   b,
   kind,
   spans = [],
+  thick = WALL_T,
+  lift = 0,
 }: {
   a: Vec2;
   b: Vec2;
   kind: EdgeKind;
   /** Where doors stand in a door edge; the rest of the edge stays wall. */
   spans?: DoorSpan[];
+  /** Wall thickness: a wall shared by two rooms fills the gap between them. */
+  thick?: number;
+  /** A hair of extra height so overlapping walls at a junction don't flicker. */
+  lift?: number;
 }) {
+  const WALL_T = thick;
+  const WALL_H = WALL_H_BASE + lift;
   // 2D (x, y) maps to 3D (x, 0, -y) so the top-down 2D view matches.
   const ax = a.x;
   const az = -a.y;
@@ -270,6 +280,7 @@ function planCentroid(rooms: Room[]): Vec2 {
 export default function Scene3D() {
   const rooms = useStore((s) => s.rooms);
   const items = useStore((s) => s.items);
+  const pieces = useMemo(() => wallPieces(rooms, items, ITEM_INDEX), [rooms, items]);
   const walls = useStore((s) => s.walls);
   const select = useStore((s) => s.select);
   const tryMove = useStore((s) => s.tryMove);
@@ -515,17 +526,11 @@ export default function Scene3D() {
         {rooms.map((r) => (
           <Floor key={r.id} room={r.poly} />
         ))}
-        {rooms.map((r) =>
-          r.poly.map((a, i) => (
-            <WallSegment
-              key={`${r.id}-${i}`}
-              a={a}
-              b={r.poly[(i + 1) % r.poly.length]}
-              kind={r.openings[i] ?? 'wall'}
-              spans={(r.openings[i] ?? 'wall') === 'door' ? doorSpans(a, r.poly[(i + 1) % r.poly.length], items, ITEM_INDEX) : undefined}
-            />
-          )),
-        )}
+        {/* One home: a wall two rooms share is drawn once, solid across the
+            gap between them, with the door or archway cut through it. */}
+        {pieces.map((w, n) => (
+          <WallSegment key={w.key} a={w.a} b={w.b} kind={w.open ? 'door' : w.kind} spans={w.spans} thick={w.thick} lift={w.shared ? 0.002 + (n % 7) * 0.0004 : 0} />
+        ))}
         {/* free-built partitions (🧱 tool) */}
         {walls.map((w) => (
           <WallSegment key={w.id} a={w.a} b={w.b} kind={w.kind} spans={w.kind === 'door' ? doorSpans(w.a, w.b, items, ITEM_INDEX) : undefined} />

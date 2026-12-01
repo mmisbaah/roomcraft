@@ -292,6 +292,16 @@ export function rotRectInsidePoly(poly: Vec2[], x: number, y: number, w: number,
   return true;
 }
 
+/**
+ * The whole footprint lies in this room. The placement grid spans every room
+ * in the plan, so a free cell says nothing about *which* room it is in — a
+ * full bathroom used to hand its shower to the kitchen next door. A 1 cm
+ * allowance keeps pieces flush against a wall from failing on rounding.
+ */
+export function insideRoom(poly: Vec2[], x: number, y: number, w: number, d: number, rot: number): boolean {
+  return rotRectInsidePoly(poly, x, y, Math.max(0.01, w - 0.02), Math.max(0.01, d - 0.02), rot);
+}
+
 /** Top surface height of a floor item, or null when it can't support anything. */
 export function supportTop(f: FurnItem): number | null {
   if (f.mount !== 'floor') return null;
@@ -386,6 +396,7 @@ export function canPlace(
   const cells = rectCells(grid, x, y, w, d);
   if (!cells) return false;
   for (const idx of cells) if (grid.free[idx] !== 1) return false;
+  if (!insideRoom(poly, x, y, item.w, item.d, rot)) return false;
   if (isFlat(item)) return true;
   // Nothing may crowd a seat's face either
   if (!seatFrontClear(items, byId, x, y, w, d, excludeUid, item.type, rot)) return false;
@@ -818,6 +829,9 @@ function findSurfaceSpot(
     if (!f) continue;
     const top = supportTop(f);
     if (top == null) continue;
+    // Only this room's furniture: a bathroom's vase does not go on the desk
+    // in the bedroom next door.
+    if (!pointInPoly({ x: it.x, y: it.y }, poly)) continue;
     // Nothing stands on seating, not even a cushion.
     if (f.type === 'seating') continue;
     // Cushions and throws belong on the bed, not on a dresser or a nightstand.
@@ -947,6 +961,8 @@ function findFloorSpot(
           }
         }
         if (!ok) continue;
+        // …and in *this* room: free cells belong to whichever room they are in.
+        if (!insideRoom(poly, x, y, item.w, item.d, rot)) continue;
         // no furniture overlap (flat textiles may sit under anything)
         if (!flat) {
           for (let j = j0; j < j0 + m && ok; j++) {
@@ -1262,7 +1278,7 @@ function cellsFree(grid: Grid, poly: Vec2[], item: FurnItem, x: number, y: numbe
   const cells = rectCells(grid, x, y, w, d);
   if (!cells) return false;
   for (const idx of cells) if (grid.free[idx] !== 1) return false;
-  return rotRectInsidePoly(poly, x, y, w, d, rot);
+  return insideRoom(poly, x, y, item.w, item.d, rot);
 }
 
 /**
@@ -2044,15 +2060,36 @@ function hangArtOverSofa(
     const px = e.a.x + ux * tt + inward.x * inset;
     const py = e.a.y + uy * tt + inward.y * inset;
     if (!pointInPoly({ x: px, y: py }, poly)) continue;
-    let clash = false;
-    for (const o of others) {
+    const hit = others.filter((o) => {
       const of = byId.get(o.itemId)!;
-      if (Math.hypot(o.x - px, o.y - py) < ((af.w + of.w) / 2) * 0.85) {
-        clash = true;
-        break;
-      }
+      return Math.hypot(o.x - px, o.y - py) < ((af.w + of.w) / 2) * 0.85;
+    });
+    // Decorations that got there first (a nightlight, a glow-star decal, a
+    // canvas) make way: the spot over the headboard is the artwork's. The first
+    // takes the art's old place, any others are re-hung wherever a wall has room.
+    const minor = (o: PlacedItem) => {
+      const of = byId.get(o.itemId)!;
+      return ['walldecor', 'walllight', 'nursery'].includes(of.type) && of.kind !== 'mirror';
+    };
+    if (hit.length && off === 0 && hit.every(minor)) {
+      const back = { x: art.x, y: art.y, rot: art.rot };
+      const backFree = pointInPoly(back, poly) && Math.hypot(back.x - px, back.y - py) > af.w;
+      art.x = px;
+      art.y = py;
+      art.rot = rot;
+      hit.forEach((o, n) => {
+        if (n === 0 && backFree) {
+          Object.assign(o, back);
+          return;
+        }
+        const rest = items.filter((x) => x.uid !== o.uid);
+        const spot = findWallSpot(poly, rest, byId, byId.get(o.itemId)!, edges);
+        if (spot) Object.assign(o, spot);
+        else items.splice(items.indexOf(o), 1);
+      });
+      return;
     }
-    if (clash) continue;
+    if (hit.length) continue;
     art.x = px;
     art.y = py;
     art.rot = rot;

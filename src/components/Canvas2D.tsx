@@ -14,6 +14,7 @@ import type { EdgeKind, FurnItem, PlacedItem, Room, Vec2 } from '../types';
 import { TYPE_ICON } from '../types';
 import { ROOM_LABEL } from '../logic/placement';
 import { doorSpans, solidBetween } from '../logic/doors';
+import { wallPieces } from '../logic/home';
 
 const PAD = 56;
 /** Fixed px-per-meter while drawing so clicks map predictably to the room. */
@@ -334,12 +335,13 @@ export default function Canvas2D() {
           ctx.lineTo(half * 0.62, 0);
           ctx.stroke();
         } else {
-          // swing arc from the hinge side
+          // swing arc from the hinge side, on the door's front: a door opens
+          // into the room it belongs to, not out into the hall
           ctx.strokeStyle = 'rgba(20,26,40,0.4)';
           ctx.lineWidth = Math.max(1, scale * 0.018);
           ctx.setLineDash([4, 4]);
           ctx.beginPath();
-          ctx.arc(-half, 0, rw, -Math.PI / 2, 0);
+          ctx.arc(-half, 0, rw, 0, Math.PI / 2);
           ctx.stroke();
           ctx.setLineDash([]);
         }
@@ -579,7 +581,76 @@ export default function Canvas2D() {
     // Each committed room draws its own edges with its own openings; an
     // in-progress draft draws as an open chain. Edge indices are namespaced by
     // room id so hovering or cycling an edge can't hit the wrong room.
-    const n = drawn.length;
+    // A committed plan is drawn as one home: each wall once, at its real
+    // thickness, a shared wall solid across the gap between its two rooms.
+    // While openings are being edited the per-room edges are drawn instead,
+    // so each room's own door and window marks stay visible and clickable.
+    const asHome = st.rooms.length > 0 && !st.edgeEdit;
+    if (asHome) {
+      ctx.lineCap = 'butt';
+      for (const w of wallPieces(st.rooms, st.items, ITEM_INDEX)) {
+        const len = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y) || 1;
+        const at = (t: number) => [sx(w.a.x + ((w.b.x - w.a.x) * t) / len), sy(w.a.y + ((w.b.y - w.a.y) * t) / len)];
+        const line = (t0: number, t1: number) => {
+          const [p1x, p1y] = at(t0);
+          const [p2x, p2y] = at(t1);
+          ctx.beginPath();
+          ctx.moveTo(p1x, p1y);
+          ctx.lineTo(p2x, p2y);
+          ctx.stroke();
+        };
+        const thickPx = Math.max(5, w.thick * scale);
+        const [ax, ay] = at(0);
+        const [bx, by] = at(len);
+        const dl = Math.hypot(bx - ax, by - ay) || 1;
+        const jx = ((-(by - ay)) / dl) * (thickPx / 2 + 3);
+        const jy = ((bx - ax) / dl) * (thickPx / 2 + 3);
+        const jamb = (t: number) => {
+          const [px, py] = at(t);
+          ctx.beginPath();
+          ctx.moveTo(px - jx, py - jy);
+          ctx.lineTo(px + jx, py + jy);
+          ctx.stroke();
+        };
+        if (w.kind === 'window') {
+          ctx.strokeStyle = EDGE_KIND_COLOR.window;
+          ctx.lineWidth = Math.max(9, thickPx);
+          line(0, len);
+          ctx.strokeStyle = '#eaf4fd';
+          ctx.lineWidth = 3;
+          ctx.setLineDash([10, 6]);
+          line(0, len);
+          ctx.setLineDash([]);
+        } else if (w.open) {
+          // an open passage: an archway between living spaces, or a door
+          // edge with no door in it yet
+          ctx.strokeStyle = '#eef1f6';
+          ctx.lineWidth = thickPx + 2;
+          line(0, len);
+          ctx.strokeStyle = EDGE_KIND_COLOR.door;
+          ctx.lineWidth = 3;
+          ctx.setLineDash([5, 7]);
+          line(0, len);
+          ctx.setLineDash([]);
+          ctx.lineWidth = 4;
+          jamb(0);
+          jamb(len);
+        } else {
+          ctx.strokeStyle = EDGE_KIND_COLOR.wall;
+          ctx.lineWidth = thickPx;
+          for (const seg of w.spans.length ? solidBetween(len, w.spans) : [{ t0: 0, t1: len }]) line(seg.t0, seg.t1);
+          if (w.spans.length) {
+            ctx.strokeStyle = EDGE_KIND_COLOR.door;
+            ctx.lineWidth = 4;
+            for (const sp of w.spans) {
+              jamb(sp.t0);
+              jamb(sp.t1);
+            }
+          }
+        }
+      }
+    }
+    const n = asHome ? 0 : drawn.length;
     for (let si = 0; si < n; si++) {
     const shape = drawn[si];
     const pts = shape.poly;

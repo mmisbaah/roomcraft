@@ -88,7 +88,9 @@ export function composeBedGroup(
   // The normal standard first; a room too narrow for it gets the bed tucked
   // into a corner with whatever side access the room allows, which still
   // beats a bed floating in the middle of the floor.
-  for (const [minSide, minFoot] of [[0.45, 0.6], [0.28, 0.45]]) {
+  // Last resort, a wide bed in a room barely wider than it: head to the short
+  // wall with no side access to speak of. Still against a wall, never adrift.
+  for (const [minSide, minFoot] of [[0.45, 0.6], [0.28, 0.45], [0, 0.45]]) {
     if (best) break;
   for (const w of wallsOf(poly, edges)) {
     if (w.kind === 'door') continue;
