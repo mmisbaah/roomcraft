@@ -72,6 +72,8 @@ export function composeBedGroup(
   others: PlacedItem[],
   byId: Map<string, FurnItem>,
   pieces: PlacedItem[],
+  /** Random spread in the layout score: 0.05 normally; Shuffle asks for more. */
+  jitter = 0.05,
 ): Placed | null {
   const F = (p: PlacedItem) => byId.get(p.itemId)!;
   const bed = pieces.find((p) => BED_TYPES.has(F(p).type));
@@ -174,7 +176,7 @@ export function composeBedGroup(
       score -= 0.6 * Math.abs(t - w.len / 2) / (w.len / 2 + 1e-6);
       const mid3 = at(w, t, WALL_GAP + bf.d / 2);
       score -= 0.1 * Math.hypot(mid3.x - center.x, mid3.y - center.y);
-      score += Math.random() * 0.05;
+      score += Math.random() * jitter;
       if (!best || score > best.score) best = { score, placed };
     }
   }
@@ -205,6 +207,8 @@ export function composeKitchen(
   others: PlacedItem[],
   byId: Map<string, FurnItem>,
   pieces: PlacedItem[],
+  /** Random spread in the layout score: 0.05 normally; Shuffle asks for more. */
+  jitter = 0.05,
 ): Placed | null {
   const F = (p: PlacedItem) => byId.get(p.itemId)!;
   const units = pieces.filter((p) => F(p).type === 'kitchen' && !['island', 'peninsula'].includes(F(p).kind));
@@ -420,7 +424,7 @@ export function composeKitchen(
         break;
       }
     }
-    return { score: score + Math.random() * 0.05, placed };
+    return { score: score + Math.random() * jitter, placed };
   }
 }
 

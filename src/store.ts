@@ -55,6 +55,19 @@ import {
   type PresetStep,
 } from './logic/placement';
 import { isChair } from './logic/roomrules';
+import { styleById } from './data/styles';
+import { STARTERS, starterPoly } from './data/starters';
+
+export type Panel = 'share' | 'shop' | 'progress' | 'challenge' | 'whatsnew';
+
+export interface FillOpts {
+  roomId?: string;
+  style?: string;
+  tier?: Tier;
+  quiet?: boolean;
+  /** 0–1: how far from the single best arrangement to roam (Shuffle). */
+  variety?: number;
+}
 import { composeLivingGroup, cornerSpots, isGroupPiece, lampBesideSeat, openFit, relatticeOverTable, snapToWall, wallSpots } from './logic/livingplan';
 import { composeBedGroup, composeKitchen, isBedGroupPiece, isKitchenGroupPiece, isOverRunPiece, spotOverRun } from './logic/roomplan';
 import { activateLicense, getLicense, startCheckout } from './lib/checkout';
@@ -269,6 +282,10 @@ export interface AppState {
   wallSnap: WallSnapMode;
   upgradeOpen: boolean;
   welcomeOpen: boolean;
+  /** 🎲 Shuffle dialog. */
+  shuffleOpen: boolean;
+  /** Which side panel is open, if any. */
+  panel: Panel | null;
   checkingOut: boolean;
   toast: string | null;
 
@@ -300,6 +317,10 @@ export interface AppState {
   select: (uid: string | null) => void;
   setUpgradeOpen: (v: boolean) => void;
   setWelcomeOpen: (v: boolean) => void;
+  setShuffleOpen: (v: boolean) => void;
+  setPanel: (p: Panel | null) => void;
+  /** Replace the plan with a saved one (cloud project, shared link, layout). */
+  applyPlan: (d: { rooms: Room[]; items: PlacedItem[]; walls?: BuiltWall[]; activeRoomId?: string | null }) => void;
 
   addDraftPoint: (p: Vec2) => void;
   cancelDraft: () => void;
@@ -317,7 +338,12 @@ export interface AppState {
   cycleEdge: (roomId: string, idx: number) => void;
   cycleWallEdge: (id: string) => void;
 
-  aiFill: () => void;
+  /**
+   * Furnish the plan. Options: only one room, a preferred style, the tier to
+   * draw from (Shuffle's Pro look), and `quiet` to skip the toast. Button
+   * handlers pass a click event, which is ignored.
+   */
+  aiFill: (opts?: FillOpts | unknown) => void;
   clearItems: () => void;
 
   checkout: (tier: 'pro' | 'max') => Promise<void>;
@@ -325,6 +351,8 @@ export interface AppState {
   saveProject: () => void;
   loadProject: () => void;
   loadDemo: () => void;
+  /** Open a starting plan, furnish it and show it in 3D. */
+  loadStarter: (id: string) => void;
 }
 
 function toast(get: () => AppState, set: (s: Partial<AppState>) => void, m: string) {
@@ -646,6 +674,8 @@ export const useStore = create<AppState>((set, get) => ({
   wallSnap: 'align',
   upgradeOpen: false,
   welcomeOpen: true,
+  shuffleOpen: false,
+  panel: null,
   checkingOut: false,
   toast: null,
 
@@ -1018,6 +1048,32 @@ export const useStore = create<AppState>((set, get) => ({
   select: (uid) => set({ selected: uid }),
   setUpgradeOpen: (v) => set({ upgradeOpen: v }),
   setWelcomeOpen: (v) => set({ welcomeOpen: v }),
+  setShuffleOpen: (v) => {
+    if (v && !activeRoom(get())) {
+      toast(get, set, 'Draw or load a room first.');
+      return;
+    }
+    set({ shuffleOpen: v });
+  },
+  setPanel: (p) => set({ panel: p }),
+  applyPlan: (d) => {
+    const rooms = d.rooms.map((r) => ({ ...r, note: r.note ?? '' }));
+    const walls = d.walls ?? [];
+    set({
+      rooms,
+      items: d.items.map((i) => ({ ...i, roomId: i.roomId ?? rooms[0]?.id })),
+      walls,
+      activeRoomId: d.activeRoomId && rooms.some((r) => r.id === d.activeRoomId) ? d.activeRoomId : (rooms[0]?.id ?? null),
+      grid: makeGrid(rooms, walls),
+      selected: null,
+      draft: null,
+      wallDraft: null,
+      wallGrab: null,
+      wallRef: null,
+      wallBuild: false,
+      welcomeOpen: false,
+    });
+  },
 
   addDraftPoint: (p) => {
     const draft = get().draft ?? [];
@@ -1240,12 +1296,16 @@ export const useStore = create<AppState>((set, get) => ({
     toast(get, set, `Wall → ${next}`);
   },
 
-  aiFill: () => {
+  aiFill: (rawOpts) => {
     const st = get();
     if (!st.grid || !st.rooms.length) {
       toast(get, set, 'Draw a room first.');
       return;
     }
+    const opts: FillOpts =
+      rawOpts && typeof rawOpts === 'object' && !('nativeEvent' in rawOpts) && !('target' in rawOpts) ? (rawOpts as FillOpts) : {};
+    const fillTier = opts.tier ?? st.tier;
+    const stylePref = styleById(opts.style).styles;
 
     // Fill every room with the objects its own type calls for, so a plan with a
     // living room and a kitchen gets a sofa and a run of worktops rather than
@@ -1253,9 +1313,11 @@ export const useStore = create<AppState>((set, get) => ({
     let placed = 0;
     let skipped = 0;
     let overBudget = 0;
-    const items: PlacedItem[] = [];
+    // Filling one room keeps every other room's furniture where it is.
+    const items: PlacedItem[] = opts.roomId ? st.items.filter((i) => i.roomId !== opts.roomId) : [];
 
     for (const room of st.rooms) {
+      if (opts.roomId && room.id !== opts.roomId) continue;
       // The description is read alongside the room's purpose, so "small galley
       // for two, opens to the lounge" narrows the objects the way the purpose
       // alone cannot.
@@ -1333,7 +1395,7 @@ export const useStore = create<AppState>((set, get) => ({
       ): boolean => {
         // Unlocked candidates, preferring the requested kind.
         let pool = LIBRARY.filter(
-          (i) => i.type === step.type && tierUnlocked(i.tier, st.tier),
+          (i) => i.type === step.type && tierUnlocked(i.tier, fillTier),
         );
         if (!pool.length) return false;
         if (step.kind) {
@@ -1506,6 +1568,11 @@ export const useStore = create<AppState>((set, get) => ({
         // chairs, which are 0.2 m² each, and barely moved the number. The top
         // three are still sampled at random so two fills of the same room do
         // not come out identical.
+        // A chosen style narrows the choice wherever the room has one.
+        if (stylePref.length) {
+          const styled = eligible.filter((p) => stylePref.includes(p.style));
+          if (styled.length) eligible.splice(0, eligible.length, ...styled);
+        }
         const pick = preferLarge
           ? [...eligible].sort((a, b) => b.w * b.d - a.w * a.d)[
               Math.floor(Math.random() * Math.min(3, eligible.length))
@@ -1638,7 +1705,7 @@ export const useStore = create<AppState>((set, get) => ({
        */
       const composeDeferred = (fallback: boolean): PlacedItem[] => {
         const compose = composer === 'bed' ? composeBedGroup : composer === 'kitchen' ? composeKitchen : composeLivingGroup;
-        const result = compose(room.poly, edges, items, ITEM_INDEX, deferred);
+        const result = compose(room.poly, edges, items, ITEM_INDEX, deferred, 0.05 + (opts.variety ?? 0) * 9);
         const keep = result ? result.placed : [];
         const drop = result ? result.dropped : [...deferred];
         for (const it of drop) {
@@ -1724,7 +1791,7 @@ export const useStore = create<AppState>((set, get) => ({
       const largestFor = (step: PresetStep) => {
         let best = 0;
         for (const f of LIBRARY) {
-          if (f.type !== step.type || f.mount !== 'floor' || isFlat(f) || !tierUnlocked(f.tier, st.tier)) continue;
+          if (f.type !== step.type || f.mount !== 'floor' || isFlat(f) || !tierUnlocked(f.tier, fillTier)) continue;
           const ok = step.kind
             ? f.kind === step.kind
             : roomKinds.get(step.type)?.has(f.kind) || extrasHere?.[step.type]?.includes(f.kind) || (!extrasHere && !roomKinds.get(step.type)?.size);
@@ -1822,7 +1889,8 @@ export const useStore = create<AppState>((set, get) => ({
       }
     }
     set({ items, selected: null });
-    const rooms = st.rooms.length;
+    if (opts.quiet) return;
+    const rooms = opts.roomId ? 1 : st.rooms.length;
     const notes: string[] = [];
     if (skipped) notes.push(`${skipped} didn't fit — try a bigger room`);
     if (overBudget) notes.push(`${overBudget} left out to keep the floor clear`);
@@ -1943,6 +2011,40 @@ export const useStore = create<AppState>((set, get) => ({
     } catch {
       toast(get, set, 'Saved project is corrupted.');
     }
+  },
+
+  loadStarter: (id) => {
+    const plan = STARTERS.find((p) => p.id === id);
+    if (!plan) return;
+    const rooms: Room[] = plan.rooms.map((r) => ({
+      id: nextRoomId(),
+      poly: starterPoly(r),
+      openings: [...r.open],
+      kind: r.kind,
+      name: r.name,
+      note: '',
+    }));
+    set({
+      rooms,
+      activeRoomId: rooms[0].id,
+      items: [],
+      walls: [],
+      grid: makeGrid(rooms, []),
+      draft: null,
+      selected: null,
+      welcomeOpen: false,
+      mode: 'furnish',
+      edgeEdit: false,
+      wallDraft: null,
+      wallGrab: null,
+      wallRef: null,
+      wallBuild: false,
+    });
+    setTimeout(() => {
+      get().aiFill({ quiet: true });
+      set({ mode: '3d' });
+      toast(get, set, `${plan.title} furnished — try 🎲 Shuffle for other layouts.`);
+    }, 30);
   },
 
   loadDemo: () => {

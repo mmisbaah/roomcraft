@@ -1,0 +1,50 @@
+// The "What's new" panel. Newest first; the dot on the button shows until the
+// newest entry has been seen in this browser.
+export interface NewsItem {
+  id: string;
+  date: string;
+  title: string;
+  body: string;
+}
+
+export const NEWS: NewsItem[] = [
+  {
+    id: '2026-12-a',
+    date: 'December 2026',
+    title: 'Plan together, shop the look, walk through it',
+    body:
+      'Start from a ready-made flat, shuffle three layouts in eight styles, walk through your rooms at eye level and record a clip, ' +
+      'get a shopping list with a budget, share a link anyone can view or remix, invite your partner to comment and vote, ' +
+      'and take on the weekly design challenge.',
+  },
+  {
+    id: '2026-11-b',
+    date: 'November 2026',
+    title: 'Smarter AI Fill',
+    body:
+      'Living rooms, bedrooms and kitchens are now laid out as real arrangements: a proper seating group, a bed with a nightstand either side, ' +
+      'a joined-up kitchen run. The free plan now includes a sink and a cooker.',
+  },
+  {
+    id: '2026-11-a',
+    date: 'November 2026',
+    title: '3D view mover',
+    body: 'Move the 3D view with the on-screen joystick, rotate and zoom with a tap, and switch between rotate and pan for dragging.',
+  },
+];
+
+const SEEN_KEY = 'roomcraft:news-seen';
+export const hasUnseenNews = () => {
+  try {
+    return localStorage.getItem(SEEN_KEY) !== NEWS[0].id;
+  } catch {
+    return false;
+  }
+};
+export const markNewsSeen = () => {
+  try {
+    localStorage.setItem(SEEN_KEY, NEWS[0].id);
+  } catch {
+    /* storage unavailable */
+  }
+};

@@ -1,5 +1,6 @@
 // Right panel: selection details, room stats & quick actions.
 
+import { ItemComments } from './Panels';
 import { useMemo } from 'react';
 import { ITEM_INDEX } from '../data/items';
 import { selectActiveRoom, useStore } from '../store';
@@ -196,6 +197,8 @@ export default function DetailPanel() {
               →
             </button>
           </div>
+
+          <ItemComments itemUid={placed.uid} />
 
           <div className="detail-actions">
             <button className="btn ghost" onClick={rotateSelected}>

@@ -388,7 +388,7 @@ export function canPlace(
   for (const idx of cells) if (grid.free[idx] !== 1) return false;
   if (isFlat(item)) return true;
   // Nothing may crowd a seat's face either
-  if (!seatFrontClear(items, byId, x, y, w, d, excludeUid, item.type)) return false;
+  if (!seatFrontClear(items, byId, x, y, w, d, excludeUid, item.type, rot)) return false;
 
   // Exact rect overlap, not "do we share a grid cell". Two footprints can
   // overlap by most of half a cell without sharing one, which let the fill
@@ -970,7 +970,7 @@ function findFloorSpot(
         }
         // Rule — nothing may crowd a seat's face: the 2 ft in front of any
         // seating must stay clear.
-        if (!seatFrontClear(items, byId, x, y, w, d, undefined, item.type)) continue;
+        if (!seatFrontClear(items, byId, x, y, w, d, undefined, item.type, rot)) continue;
         // Rule 1 — a floor or table lamp takes a position that keeps the
         // spacing from every other light. Excluding positions here rather than
         // rejecting the winner afterwards is what lets a lamp take the far
@@ -1141,52 +1141,43 @@ export function seatFrontClear(
   d: number,
   excludeUid?: string,
   candidateType?: FurnType,
+  /** The candidate's rotation, when it is itself a seat: its own front is checked too. */
+  candidateRot?: number,
 ): boolean {
-  for (const o of items) {
-    if (o.uid === excludeUid) continue;
-    const of = byId.get(o.itemId);
-    if (!of || of.mount !== 'floor' || isFlat(of) || of.type !== 'seating') continue;
-    const os = rotatedSize(of.w, of.d, o.rot);
-    const fd = frontDir(o.rot);
-    let left: number;
-    let top: number;
-    let bw: number;
-    let bh: number;
+  // Only the piece being placed is judged. This used to refuse every placement
+  // in the plan whenever *any* existing seat already had something in front of
+  // it — one awkward chair in one room and AI Fill could place nothing anywhere.
+  const sitsWithSeats = (t?: FurnType) => t === 'tables' || t === 'seating' || t === 'dining' || t === 'office';
+  const strip = (sx: number, sy: number, sw: number, sd: number, rot: number) => {
+    const fd = frontDir(rot);
     if (Math.abs(fd.y) > 0.5) {
-      bw = os.w;
-      bh = FRONT_CLEARANCE;
-      left = o.x - os.w / 2;
-      top = fd.y > 0 ? o.y + os.d / 2 : o.y - os.d / 2 - FRONT_CLEARANCE;
-    } else {
-      bw = FRONT_CLEARANCE;
-      bh = os.d;
-      left = fd.x > 0 ? o.x + os.w / 2 : o.x - os.w / 2 - FRONT_CLEARANCE;
-      top = o.y - os.d / 2;
+      const top = fd.y > 0 ? sy + sd / 2 : sy - sd / 2 - FRONT_CLEARANCE;
+      return { cx: sx, cy: top + FRONT_CLEARANCE / 2, bw: sw, bh: FRONT_CLEARANCE };
     }
-    const cx = left + bw / 2;
-    const cy = top + bh / 2;
-    // The strip flags anything 'not a seat's table and not a seat' that falls in it.
-    const blocked = items.some((p) => {
-      if (p.uid === excludeUid || p.uid === o.uid) return false;
+    const left = fd.x > 0 ? sx + sw / 2 : sx - sw / 2 - FRONT_CLEARANCE;
+    return { cx: left + FRONT_CLEARANCE / 2, cy: sy, bw: FRONT_CLEARANCE, bh: sd };
+  };
+  // 1. The candidate may not stand in front of an existing seat (unless it is
+  //    that seat's table, or another seat).
+  if (!sitsWithSeats(candidateType)) {
+    for (const o of items) {
+      if (o.uid === excludeUid) continue;
+      const of = byId.get(o.itemId);
+      if (!of || of.mount !== 'floor' || isFlat(of) || of.type !== 'seating') continue;
+      const os = rotatedSize(of.w, of.d, o.rot);
+      const st = strip(o.x, o.y, os.w, os.d, o.rot);
+      if (rectsOverlap(x, y, w, d, st.cx, st.cy, st.bw, st.bh)) return false;
+    }
+  }
+  // 2. A seat being placed may not face something already standing there.
+  if (candidateType === 'seating' && candidateRot != null) {
+    const st = strip(x, y, w, d, candidateRot);
+    for (const p of items) {
+      if (p.uid === excludeUid) continue;
       const pf = byId.get(p.itemId);
-      if (!pf || pf.mount !== 'floor' || isFlat(pf)) return false;
-      // Tables, dining sets, other seats and office desks are the only
-      // furniture that may stand in the strip — they are all of them the
-      // piece the seat belongs with.
-      if (pf.type === 'tables' || pf.type === 'seating' || pf.type === 'dining' || pf.type === 'office') return false;
+      if (!pf || pf.mount !== 'floor' || isFlat(pf) || sitsWithSeats(pf.type)) continue;
       const ps = rotatedSize(pf.w, pf.d, p.rot);
-      const inside = rectsOverlap(p.x, p.y, ps.w, ps.d, cx, cy, bw, bh);
-      return inside;
-    });
-    if (blocked) return false;
-    if (rectsOverlap(x, y, w, d, cx, cy, bw, bh)) {
-      // The moving candidate is allowed through the strip only when it is a
-      // sibling seating piece or the seat's own table: rule 3 cannot be
-      // satisfied from a table-side gap alone.
-      if (candidateType === 'tables' || candidateType === 'seating' || candidateType === 'dining' || candidateType === 'office') {
-        continue;
-      }
-      return false;
+      if (rectsOverlap(p.x, p.y, ps.w, ps.d, st.cx, st.cy, st.bw, st.bh)) return false;
     }
   }
   return true;
@@ -1334,7 +1325,7 @@ export function clearOfItems(
   // a group is meant to be arranged once the room is big enough to walk round it.
   const floats = !!opts?.floatSeating && item.type === 'seating';
   if (wantsWall(item) && !floats && backToWall(poly, x, y, w, d, rot) !== normDeg(rot)) return false;
-  if (!seatFrontClear(items, byId, x, y, w, d, excludeUid, item.type)) return false;
+  if (!seatFrontClear(items, byId, x, y, w, d, excludeUid, item.type, rot)) return false;
   for (const o of items) {
     if (o.uid === excludeUid) continue;
     const f = byId.get(o.itemId);

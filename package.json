@@ -21,6 +21,8 @@
     "test:wallroom": "esbuild test-wallroom.ts --bundle --platform=node --format=cjs --outfile=test-wallroom.cjs --log-level=error && node test-wallroom.cjs",
     "test:living": "esbuild test-living.ts --bundle --platform=node --format=cjs --outfile=test-living.cjs --log-level=error && node test-living.cjs",
     "test:roomlayout": "esbuild test-roomlayout.ts --bundle --platform=node --format=cjs --outfile=test-roomlayout.cjs --log-level=error && node test-roomlayout.cjs",
+    "test:cloud": "esbuild test-cloud.ts --bundle --platform=node --format=cjs --outfile=test-cloud.cjs --log-level=error && node test-cloud.cjs",
+    "test:engage": "node scripts/e2e-engage.cjs",
     "preview": "vite preview",
     "electron:dev": "concurrently -k \"vite\" \"wait-on http://127.0.0.1:5173 && electron .\"",
     "electron:build": "vite build && electron-builder",

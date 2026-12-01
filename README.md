@@ -37,6 +37,33 @@ an L-shaped living room → switch to the **🧊 3D** tab → drag pieces around
 
 ---
 
+## Coming back to it
+
+The features built to make RoomCraft worth returning to:
+
+| Feature | What it does |
+|---|---|
+| **Starting plans** | Studio, 1-bed, 2-bed and open-plan homes on the welcome screen. One tap furnishes the whole home and opens it in 3D (`src/data/starters.ts`). |
+| **🎲 Shuffle** | Three different layouts for the active room, side by side, in one of eight styles (Scandinavian, Japandi, Industrial, Boho, Modern, Classic, Luxe, Mixed). Keep one, or shuffle again. On the free plan the third card is a **Pro look** built from the full catalogue, with **Unlock this look** instead of Keep. |
+| **☁ Share** | Saves the plan to the cloud. A **view link** opens it in 3D for anyone, with **Remix this room** to make their own copy. An **invite link** lets a partner edit, which is also how you carry on from another device. Cloud plans save themselves a few seconds after each change and check for a partner's edits every 20 s. |
+| **Plan together** | Comments pinned to any piece (in the item panel), and layouts saved from Shuffle that both of you vote on. |
+| **🚶 Walk + ⏺ Record** | An eye-level walkthrough: drag to look, WASD/arrows or the view mover to walk. Walls stop you; doors let you through. Record saves the 3D view as a video clip (WebM, or MP4 where that's what the browser records). |
+| **🛒 Get this look** | Every piece with its size, an **estimated** price, a "find similar" shopping link and a budget meter. Downloads as CSV. Prices are estimates for budgeting (`src/lib/pricing.ts`); swap `SHOP_SEARCH_URL` for an affiliate or retailer link. |
+| **🏠 Home progress** | How furnished each room is (its key pieces, decor and floor coverage) and what it still needs, with Fill / Shuffle shortcuts. |
+| **🏆 Weekly challenge** | One brief per week for everyone (`src/data/challenges.ts`). Start it, enter your plan, vote on other entries (one vote each per week). |
+| **✨ What's new** | Release notes, with a dot on the button until you've read the latest (`src/data/whatsnew.ts`). |
+| **Phones** | One pane at a time (Library, Plan/3D, Details) from a bottom tab bar, so the plan gets the full width. The toolbar scrolls sideways instead of stacking. |
+
+**Cloud API.** `worker/api.js` runs in the Cloudflare Worker in production and inside the Vite
+dev server during `npm run dev` (backed by an in-memory store, so dev projects disappear on
+restart). There are no accounts: a project's edit key, stored hashed, is what allows changes,
+and the view link never contains it. Data is stored in Workers KV. On the free tier that's
+1,000 writes a day across all users, and every cloud save, comment, vote and challenge
+entry is one write. Move to the paid Workers plan before promoting the sharing features.
+
+Tests: `npm run test:cloud` covers the API (19 checks). `npm run test:engage` drives every
+feature above through the real UI in a headless browser (32 checks).
+
 ## How it works
 
 | Step | What happens |

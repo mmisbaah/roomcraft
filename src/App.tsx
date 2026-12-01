@@ -8,6 +8,10 @@ import Scene3D from './three/Scene3D';
 import UpgradeModal from './components/UpgradeModal';
 import RoomPromptModal from './components/RoomPromptModal';
 import Welcome from './components/Welcome';
+import ShuffleModal from './components/ShuffleModal';
+import Panels, { SharedBanner } from './components/Panels';
+import { openFromUrl, startCloudSync } from './lib/collab';
+import { useState } from 'react';
 import { selectArea } from './store';
 import { TIER_RANK } from './types';
 import { useVisualPrefs } from './lib/visualPrefs';
@@ -46,9 +50,23 @@ export default function App() {
     handleCheckoutReturn();
   }, [handleCheckoutReturn]);
 
+  // Shared links (?p=…) open their plan; cloud plans save and sync themselves.
+  useEffect(() => {
+    void openFromUrl();
+    return startCloudSync();
+  }, []);
+
+  // Phones show one pane at a time, picked from the tab bar.
+  const [pane, setPane] = useState<'library' | 'plan' | 'details'>('plan');
+  const selected = useStore((s) => s.selected);
+  useEffect(() => {
+    if (selected) setPane((p) => (p === 'library' ? 'plan' : p));
+  }, [selected]);
+
   return (
-    <div className="app">
+    <div className={`app pane-${pane}`}>
       <TopBar />
+      <SharedBanner />
       <div className="workspace">
         <Library />
         <main className="viewport">
@@ -57,6 +75,13 @@ export default function App() {
         <DetailPanel />
       </div>
       <StatusBar />
+      <nav className="mobile-tabs" aria-label="Panels">
+        <button className={pane === 'library' ? 'on' : ''} onClick={() => setPane('library')}>🪑 Library</button>
+        <button className={pane === 'plan' ? 'on' : ''} onClick={() => setPane('plan')}>{mode === '3d' ? '🧊 3D' : '📐 Plan'}</button>
+        <button className={pane === 'details' ? 'on' : ''} onClick={() => setPane('details')}>ℹ️ Details</button>
+      </nav>
+      <ShuffleModal />
+      <Panels />
       <UpgradeModal />
       <RoomPromptModal />
       <Welcome />

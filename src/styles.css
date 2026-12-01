@@ -1295,7 +1295,7 @@ kbd {
 .vm-side button:hover { background: #eef1f8; }
 .vm-side button:active { background: #4f6bed; color: #fff; }
 @media (max-width: 720px) {
-  .view-mover { transform: scale(0.85); transform-origin: bottom right; right: 8px; bottom: 64px; }
+  .view-mover { transform: scale(0.85); transform-origin: bottom right; right: 8px; }
 }
 .finishes-panel {
   position: absolute;

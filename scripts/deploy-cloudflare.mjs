@@ -100,7 +100,10 @@ for (const [name, chunks] of packs) {
 console.log(`uploaded ${(uploaded / 1048576).toFixed(1)} MB to KV namespace ${NAMESPACE}`);
 
 // ---- 3. Worker ---------------------------------------------------------------------
-const worker = `
+// The cloud API (projects, share links, comments, votes, weekly challenge) is
+// the same module the dev server runs — see worker/api.js.
+const API_SRC = fs.readFileSync(path.join(ROOT, 'worker', 'api.js'), 'utf8');
+const worker = API_SRC + `
 const INDEX = ${JSON.stringify(index)};
 const BUILD = ${JSON.stringify(buildId)};
 
@@ -112,8 +115,13 @@ function cacheFor(path, type) {
 
 export default {
   async fetch(request, env) {
-    if (!['GET', 'HEAD'].includes(request.method)) return new Response('Method not allowed', { status: 405 });
     const url = new URL(request.url);
+    if (url.pathname.startsWith('/api/')) {
+      const r = await handleApi(request, env);
+      if (r) return r;
+      return new Response(JSON.stringify({ error: 'not found' }), { status: 404, headers: { 'content-type': 'application/json' } });
+    }
+    if (!['GET', 'HEAD'].includes(request.method)) return new Response('Method not allowed', { status: 405 });
     let p = decodeURIComponent(url.pathname);
     if (p.endsWith('/')) p += 'index.html';
     let hit = INDEX[p];

@@ -1,11 +1,15 @@
 // First-visit welcome / onboarding card.
 
 import { useStore } from '../store';
+import { STARTERS } from '../data/starters';
+import { useCollab } from '../lib/collab';
 
 export default function Welcome() {
   const open = useStore((s) => s.welcomeOpen);
   const setOpen = useStore((s) => s.setWelcomeOpen);
   const loadDemo = useStore((s) => s.loadDemo);
+  const loadStarter = useStore((s) => s.loadStarter);
+  const resetCloud = useCollab((s) => s.reset);
 
   if (!open) return null;
 
@@ -19,6 +23,24 @@ export default function Welcome() {
           RoomCraft turns a hand-drawn floorplan into a styled room — in 2D and 3D — using an
           item library built for DIY homeowners.
         </p>
+        <h3 className="starter-title">Start from a home — furnished in one tap</h3>
+        <div className="starters">
+          {STARTERS.map((p) => (
+            <button
+              key={p.id}
+              className="starter"
+              onClick={() => {
+                resetCloud();
+                loadStarter(p.id);
+              }}
+            >
+              <span className="starter-emoji">{p.emoji}</span>
+              <b>{p.title}</b>
+              <span className="muted tiny">{p.blurb}</span>
+            </button>
+          ))}
+        </div>
+        <p className="muted center tiny">…or draw your own:</p>
         <ol className="steps">
           <li>
             <b>1. Draw the floorplan</b>

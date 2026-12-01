@@ -157,6 +157,8 @@ export function composeLivingGroup(
   others: PlacedItem[],
   byId: Map<string, FurnItem>,
   pieces: PlacedItem[],
+  /** Random spread in the layout score: 0.05 normally; Shuffle asks for more. */
+  jitter = 0.05,
 ): { placed: PlacedItem[]; dropped: PlacedItem[] } | null {
   const F = (p: PlacedItem) => byId.get(p.itemId)!;
   const sofa = pieces.find((p) => F(p).type === 'seating' && SOFA_KINDS.has(F(p).kind));
@@ -220,7 +222,7 @@ export function composeLivingGroup(
         const off = longX ? Math.abs(mid.x - center.x) : Math.abs(mid.y - center.y);
         s -= 2.0 * clamp01(off / (longHalf || 1));
       }
-      s += Math.random() * 0.05;
+      s += Math.random() * jitter;
       if (!best || s > best.score) best = { ...lay, score: s };
     }
   }

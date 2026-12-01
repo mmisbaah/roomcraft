@@ -5,19 +5,28 @@
 // — the further you push it, the faster you go. Speed scales with how far the
 // camera is from the floor, so a close-up view creeps and a wide one sweeps.
 import { useEffect, useRef, useState, type PointerEvent as RPointerEvent } from 'react';
-import type { Camera } from 'three';
-import { orbitBy, panBy, recenter, zoomBy, type NavBounds, type NavControls } from './viewNav';
+
+/**
+ * What the pad drives: the orbit camera, or the eye-level walkthrough camera.
+ * `pan` moves sx metres to the screen's right and sf metres forward.
+ */
+export interface NavApi {
+  pan: (sx: number, sf: number) => void;
+  orbit: (radians: number) => void;
+  zoom: (factor: number) => void;
+  recenter: () => void;
+  /** Metres per second at full stick. */
+  speed: () => number;
+}
 
 interface Props {
-  getCamera: () => Camera | null;
-  getControls: () => NavControls | null;
-  bounds: NavBounds;
-  center: { x: number; z: number };
+  nav: NavApi;
+  walking?: boolean;
 }
 
 const KNOB_RANGE = 30; // px the knob can travel from the middle
 
-export default function ViewMover({ getCamera, getControls, bounds, center }: Props) {
+export default function ViewMover({ nav, walking }: Props) {
   // Current steering input: x = screen right, y = away from viewer, each -1..1.
   const steer = useRef({ x: 0, y: 0 });
   const spin = useRef(0); // -1 / 0 / 1
@@ -26,24 +35,22 @@ export default function ViewMover({ getCamera, getControls, bounds, center }: Pr
   const last = useRef(0);
   const [knob, setKnob] = useState({ x: 0, y: 0 });
   const knobDrag = useRef<{ id: number; ox: number; oy: number } | null>(null);
-  const boundsRef = useRef(bounds);
-  boundsRef.current = bounds;
+  const navRef = useRef(nav);
+  navRef.current = nav;
 
   const tick = (now: number) => {
     // Real elapsed time, so a slow device moves as far per second as a fast
     // one; a long stall is capped so the view doesn't leap.
     const dt = Math.min(0.25, Math.max(0, (now - (last.current || now)) / 1000));
     last.current = now;
-    const cam = getCamera();
-    const controls = getControls();
+    const n = navRef.current;
     const s = steer.current;
     const moving = s.x !== 0 || s.y !== 0 || spin.current !== 0 || zoom.current !== 0;
-    if (cam && controls && moving) {
-      const dist = cam.position.distanceTo(controls.target);
-      const speed = Math.min(Math.max(dist * 0.45, 1.5), 9); // metres per second
-      if (s.x || s.y) panBy(cam, controls, s.x * speed * dt, s.y * speed * dt, boundsRef.current);
-      if (spin.current) orbitBy(cam, controls, spin.current * 1.4 * dt);
-      if (zoom.current) zoomBy(cam, controls, Math.pow(zoom.current > 0 ? 1.9 : 1 / 1.9, dt));
+    if (moving) {
+      const speed = n.speed();
+      if (s.x || s.y) n.pan(s.x * speed * dt, s.y * speed * dt);
+      if (spin.current) n.orbit(spin.current * 1.4 * dt);
+      if (zoom.current) n.zoom(Math.pow(zoom.current > 0 ? 1.9 : 1 / 1.9, dt));
     }
     if (moving) raf.current = requestAnimationFrame(tick);
     else {
@@ -93,9 +100,7 @@ export default function ViewMover({ getCamera, getControls, bounds, center }: Pr
   // pointer press is handled by the hold above (detail 0 = not from a pointer).
   const nudge = (x: number, y: number) => (e: React.MouseEvent) => {
     if (e.detail !== 0) return;
-    const cam = getCamera();
-    const controls = getControls();
-    if (cam && controls) panBy(cam, controls, x * 0.5, y * 0.5, boundsRef.current);
+    navRef.current.pan(x * 0.5, y * 0.5);
   };
 
   const onKnobDown = (e: RPointerEvent<HTMLDivElement>) => {
@@ -124,11 +129,6 @@ export default function ViewMover({ getCamera, getControls, bounds, center }: Pr
     steer.current = { x: 0, y: 0 };
   };
 
-  const act = (fn: (cam: Camera, c: NavControls) => void) => () => {
-    const cam = getCamera();
-    const controls = getControls();
-    if (cam && controls) fn(cam, controls);
-  };
 
   return (
     <div className="view-mover" aria-label="Move the 3D view">
@@ -154,11 +154,11 @@ export default function ViewMover({ getCamera, getControls, bounds, center }: Pr
         />
       </div>
       <div className="vm-side">
-        <button aria-label="Rotate left" title="Rotate left (hold)" {...hold(() => (spin.current = -1), () => (spin.current = 0))}>⟲</button>
-        <button aria-label="Rotate right" title="Rotate right (hold)" {...hold(() => (spin.current = 1), () => (spin.current = 0))}>⟳</button>
-        <button aria-label="Zoom in" title="Zoom in (hold)" {...hold(() => (zoom.current = -1), () => (zoom.current = 0))}>＋</button>
-        <button aria-label="Zoom out" title="Zoom out (hold)" {...hold(() => (zoom.current = 1), () => (zoom.current = 0))}>－</button>
-        <button aria-label="Recentre on the plan" title="Recentre on the plan" onClick={act((cam, c) => recenter(cam, c, center.x, center.z))}>⌖</button>
+        <button aria-label={walking ? "Turn left" : "Rotate left"} title={walking ? "Turn left (hold)" : "Rotate left (hold)"} {...hold(() => (spin.current = -1), () => (spin.current = 0))}>⟲</button>
+        <button aria-label={walking ? "Turn right" : "Rotate right"} title={walking ? "Turn right (hold)" : "Rotate right (hold)"} {...hold(() => (spin.current = 1), () => (spin.current = 0))}>⟳</button>
+        <button aria-label={walking ? "Walk forward" : "Zoom in"} title={walking ? "Walk forward (hold)" : "Zoom in (hold)"} {...hold(() => (zoom.current = -1), () => (zoom.current = 0))}>＋</button>
+        <button aria-label={walking ? "Walk back" : "Zoom out"} title={walking ? "Walk back (hold)" : "Zoom out (hold)"} {...hold(() => (zoom.current = 1), () => (zoom.current = 0))}>－</button>
+        <button aria-label={walking ? "Back to the start" : "Recentre on the plan"} title={walking ? "Back to where the walk started" : "Recentre on the plan"} onClick={() => navRef.current.recenter()}>⌖</button>
       </div>
     </div>
   );

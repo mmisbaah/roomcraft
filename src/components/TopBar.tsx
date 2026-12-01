@@ -5,6 +5,9 @@ import { ROOM_KIND_ORDER, ROOM_LABEL, roomTitle } from '../logic/placement';
 import { exportGLB, exportPNG } from '../lib/exporters';
 import { useVisualPrefs } from '../lib/visualPrefs';
 import RulesModal from './RulesModal';
+import { useState } from 'react';
+import { useCollab } from '../lib/collab';
+import { hasUnseenNews } from '../data/whatsnew';
 import type { RoomKind, ViewMode } from '../types';
 
 const MODES: { id: ViewMode; label: string }[] = [
@@ -43,6 +46,10 @@ export default function TopBar() {
   const saveProject = useStore((s) => s.saveProject);
   const loadProject = useStore((s) => s.loadProject);
   const items = useStore((s) => s.items);
+  const setShuffleOpen = useStore((s) => s.setShuffleOpen);
+  const setPanel = useStore((s) => s.setPanel);
+  const cloud = useCollab((s) => s.cloud);
+  const [newsDot, setNewsDot] = useState(hasUnseenNews);
 
   const doExportPng = () => {
     const err = exportPNG(mode);
@@ -184,6 +191,9 @@ export default function TopBar() {
             <button className="btn primary" onClick={aiFill}>
               ✨ AI Fill
             </button>
+            <button className="btn ghost" onClick={() => setShuffleOpen(true)} title="Three alternative layouts for this room, in a style you pick">
+              🎲 Shuffle
+            </button>
             <button
               className={`btn ghost ${edgeEdit ? 'active' : ''}`}
               onClick={() => setEdgeEdit(!edgeEdit)}
@@ -213,6 +223,30 @@ export default function TopBar() {
             ↺ New room
           </button>
         )}
+
+        {mode === '3d' && room && (
+          <button className="btn ghost" onClick={() => setShuffleOpen(true)} title="Three alternative layouts for this room">
+            🎲 Shuffle
+          </button>
+        )}
+
+        <span className="sep" />
+
+        <button className={`btn ${cloud ? 'ghost active' : 'primary'}`} onClick={() => setPanel('share')} title="Save to the cloud, share a link, plan with your partner">
+          ☁ {cloud ? (cloud.key ? 'Shared' : 'Viewing') : 'Share'}
+        </button>
+        <button className="btn ghost" onClick={() => setPanel('shop')} disabled={!items.length} title="Shopping list with estimated prices and a budget">
+          🛒 Shop
+        </button>
+        <button className="btn ghost icon" onClick={() => setPanel('progress')} title="How furnished each room is">
+          🏠
+        </button>
+        <button className="btn ghost icon" onClick={() => setPanel('challenge')} title="Weekly design challenge">
+          🏆
+        </button>
+        <button className="btn ghost icon dot-wrap" onClick={() => { setPanel('whatsnew'); setNewsDot(false); }} title="What's new">
+          ✨{newsDot && <span className="dot" />}
+        </button>
 
         <span className="sep" />
 

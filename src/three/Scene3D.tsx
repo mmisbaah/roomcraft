@@ -1,6 +1,6 @@
 // 3D room view: floor, walls (with windows & doors), furniture, orbit camera.
 
-import { Suspense, useEffect, useMemo, useRef } from 'react';
+import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { EquirectangularReflectionMapping, Fog, MOUSE, RepeatWrapping, SRGBColorSpace, NoColorSpace, Shape, Texture, TextureLoader, TOUCH, Vector3 } from 'three';
 import { Canvas, useThree } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei';
@@ -10,8 +10,10 @@ import { objectHotkey } from '../logic/hotkeys';
 import { useStore } from '../store';
 import { content3DRef, camera3DRef } from '../refs';
 import { Furniture, CEIL_H } from './Furniture';
-import ViewMover from './ViewMover';
-import { panBy, type NavBounds } from './viewNav';
+import ViewMover, { type NavApi } from './ViewMover';
+import { orbitBy, panBy, recenter, zoomBy, type NavBounds } from './viewNav';
+import { WalkCam, walkBy, walkStart, type WalkState } from './Walk';
+import { selectActiveRoom } from '../store';
 import { useVisualPrefs, type FloorFinish, type WallFinish } from '../lib/visualPrefs';
 
 const WALL_H = CEIL_H;
@@ -252,6 +254,76 @@ export default function Scene3D() {
   const navBoundsRef = useRef(navBounds);
   navBoundsRef.current = navBounds;
 
+  // Walkthrough: an eye-level camera. The orbit view is put back on exit.
+  const activeRoom = useStore(selectActiveRoom);
+  const [walking, setWalking] = useState(false);
+  const walkRef = useRef<WalkState | null>(null);
+  const orbitPose = useRef<{ cam: [number, number, number]; target: [number, number, number] } | null>(null);
+  const toggleWalk = () => {
+    const cam = camera3DRef.current;
+    const controls = controlsRef.current?.();
+    if (!cam || !controls) return;
+    if (!walking) {
+      const room = activeRoom ?? rooms[0];
+      if (!room) return;
+      orbitPose.current = { cam: [cam.position.x, cam.position.y, cam.position.z], target: [controls.target.x, controls.target.y, controls.target.z] };
+      const st = walkStart(room);
+      walkRef.current = { x: st.x, z: st.z, yaw: st.yaw, pitch: -0.08, start: st, keys: new Set() };
+      setWalking(true);
+    } else {
+      setWalking(false);
+      const pose = orbitPose.current;
+      if (pose) {
+        cam.position.set(...pose.cam);
+        controls.target.set(...pose.target);
+        cam.rotation.set(0, 0, 0);
+        controls.update();
+      }
+    }
+  };
+  const look = useRef<{ x: number; y: number } | null>(null);
+
+  // Record the 3D view as a video clip (stops by itself after 20 s).
+  const [rec, setRec] = useState<{ left: number } | null>(null);
+  const recorder = useRef<MediaRecorder | null>(null);
+  const toggleRecord = () => {
+    if (recorder.current) {
+      recorder.current.stop();
+      return;
+    }
+    const canvas = document.querySelector<HTMLCanvasElement>('.scene3d-wrap canvas');
+    if (!canvas || typeof MediaRecorder === 'undefined' || !canvas.captureStream) {
+      useStore.getState().toastMsg("Recording isn't supported in this browser.");
+      return;
+    }
+    const type = ['video/webm;codecs=vp9', 'video/webm', 'video/mp4'].find((t) => MediaRecorder.isTypeSupported(t)) ?? '';
+    const r = new MediaRecorder(canvas.captureStream(30), type ? { mimeType: type, videoBitsPerSecond: 6_000_000 } : undefined);
+    const chunks: Blob[] = [];
+    r.ondataavailable = (e) => {
+      if (e.data.size) chunks.push(e.data);
+    };
+    let left = 20;
+    const timer = window.setInterval(() => {
+      left -= 1;
+      setRec({ left });
+      if (left <= 0 && r.state !== 'inactive') r.stop();
+    }, 1000);
+    r.onstop = () => {
+      window.clearInterval(timer);
+      recorder.current = null;
+      setRec(null);
+      const blob = new Blob(chunks, { type: r.mimeType || 'video/webm' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `roomcraft-${walking ? 'walkthrough' : 'tour'}.${(r.mimeType || '').includes('mp4') ? 'mp4' : 'webm'}`;
+      a.click();
+      useStore.getState().toastMsg('Clip saved - share it with whoever you plan with.');
+    };
+    r.start(500);
+    recorder.current = r;
+    setRec({ left });
+  };
+
   // Keyboard: arrows/WASD nudge the selection, R rotates, Del removes —
   // the same shortcuts as the 2D view (which unmounts while 3D is shown).
   useEffect(() => {
@@ -319,8 +391,58 @@ export default function Scene3D() {
   const c = planCentroid(rooms);
   const target: [number, number, number] = [c.x, 0, -c.y];
 
+  // What the view mover drives: the orbit camera, or the walk.
+  const orbitNav = (fn: (cam: NonNullable<typeof camera3DRef.current>, ctl: any) => void) => {
+    const cam = camera3DRef.current;
+    const ctl = controlsRef.current?.();
+    if (cam && ctl) fn(cam, ctl);
+  };
+  const nav: NavApi = walking
+    ? {
+        pan: (sx, sf) => {
+          if (walkRef.current) walkBy(walkRef.current, rooms, sx, sf);
+        },
+        orbit: (a) => {
+          if (walkRef.current) walkRef.current.yaw -= a;
+        },
+        zoom: (f) => {
+          if (walkRef.current) walkBy(walkRef.current, rooms, 0, (1 - f) * 4);
+        },
+        recenter: () => {
+          const w = walkRef.current;
+          if (w) Object.assign(w, { x: w.start.x, z: w.start.z, yaw: w.start.yaw, pitch: -0.08 });
+        },
+        speed: () => 1.6,
+      }
+    : {
+        pan: (sx, sf) => orbitNav((cam, ctl) => panBy(cam, ctl, sx, sf, navBounds)),
+        orbit: (a) => orbitNav((cam, ctl) => orbitBy(cam, ctl, a)),
+        zoom: (f) => orbitNav((cam, ctl) => zoomBy(cam, ctl, f)),
+        recenter: () => orbitNav((cam, ctl) => recenter(cam, ctl, c.x, -c.y)),
+        speed: () => {
+          const cam = camera3DRef.current;
+          const ctl = controlsRef.current?.();
+          return cam && ctl ? Math.min(Math.max(cam.position.distanceTo(ctl.target) * 0.45, 1.5), 9) : 3;
+        },
+      };
+
   return (
-    <div className="scene3d-wrap">
+    <div
+      className={walking ? 'scene3d-wrap walking' : 'scene3d-wrap'}
+      onPointerDown={(e) => {
+        if (!walking || (e.target as HTMLElement).tagName !== 'CANVAS') return;
+        look.current = { x: e.clientX, y: e.clientY };
+      }}
+      onPointerMove={(e) => {
+        const w = walkRef.current;
+        if (!walking || !look.current || !w) return;
+        w.yaw -= (e.clientX - look.current.x) * 0.005;
+        w.pitch = Math.max(-1.1, Math.min(0.9, w.pitch - (e.clientY - look.current.y) * 0.004));
+        look.current = { x: e.clientX, y: e.clientY };
+      }}
+      onPointerUp={() => (look.current = null)}
+      onPointerLeave={() => (look.current = null)}
+    >
     <Canvas
       shadows
       className="scene3d"
@@ -384,8 +506,10 @@ export default function Scene3D() {
         <meshStandardMaterial color="#c9d6b4" roughness={1} />
       </mesh>
 
+      {walking && walkRef.current && <WalkCam walk={walkRef.current} rooms={rooms} />}
       <OrbitControls
         makeDefault
+        enabled={!walking}
         target={target}
         enableDamping
         dampingFactor={0.08}
@@ -400,18 +524,20 @@ export default function Scene3D() {
         touches={pan3d ? { ONE: TOUCH.PAN, TWO: TOUCH.DOLLY_ROTATE } : { ONE: TOUCH.ROTATE, TWO: TOUCH.DOLLY_PAN }}
       />
     </Canvas>
-    <ViewMover
-      getCamera={() => camera3DRef.current}
-      getControls={() => controlsRef.current?.() ?? null}
-      bounds={navBounds}
-      center={{ x: c.x, z: -c.y }}
-    />
+    <ViewMover nav={nav} walking={walking} />
     <div className="nav3d" role="group" aria-label="3D navigation">
       <button className={pan3d ? '' : 'on'} onClick={() => setPan3d(false)} title="Drag to rotate (right-drag or Shift-drag pans)">
         🔄 Rotate
       </button>
-      <button className={pan3d ? 'on' : ''} onClick={() => setPan3d(true)} title="Drag to move the map (right-drag rotates)">
+      <button className={pan3d ? 'on' : ''} onClick={() => setPan3d(true)} title="Drag to move the map (right-drag rotates)" disabled={walking}>
         ✋ Pan
+      </button>
+      <span className="nav3d-sep" />
+      <button className={walking ? 'on' : ''} onClick={toggleWalk} title={walking ? 'Back to the overview' : 'Walk through at eye height: drag to look, WASD or arrows to walk'}>
+        🚶 {walking ? 'Stop walking' : 'Walk'}
+      </button>
+      <button className={rec ? 'on rec' : ''} onClick={toggleRecord} title="Record the 3D view as a video clip">
+        {rec ? `⏹ Stop (${rec.left}s)` : '⏺ Record'}
       </button>
     </div>
     <FinishesPanel />
