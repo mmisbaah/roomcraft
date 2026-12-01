@@ -17,7 +17,7 @@ import { LIBRARY } from './src/data/items';
 import { STARTERS } from './src/data/starters';
 import { rotRectInsidePoly, supportAt } from './src/logic/placement';
 import { homeLinks, isPublic } from './src/logic/home';
-import { pointInPoly } from './src/logic/geometry';
+import { pointInPoly, polyArea } from './src/logic/geometry';
 import type { PlacedItem, Room, Tier } from './src/types';
 
 const S = () => useStore.getState();
@@ -62,6 +62,16 @@ for (const plan of STARTERS) {
           const under = items.find((o) => o.uid !== it.uid && of(o).mount === 'floor' && Math.abs(o.x - it.x) < of(o).w && Math.abs(o.y - it.y) < of(o).w && roomAt(rooms, o.x, o.y) === roomAt(rooms, it.x, it.y));
           check('ornaments sit on furniture in the same room', !!under, `${where}: ${f.name}`);
         }
+      }
+
+      // ---- a bathroom is a bathroom: toilet, shower or bath, basin; no lounge furniture
+      for (const r of rooms.filter((x) => x.kind === 'bathroom')) {
+        const fx = items.filter((i) => i.roomId === r.id).map(of).filter((f) => f.mount === 'floor' && !f.spec.rug);
+        check('bathrooms have a toilet', fx.some((f) => f.type === 'toilet'), where);
+        check('bathrooms have a shower or a bath', fx.some((f) => f.type === 'shower' || f.type === 'bathtub'), where);
+        if (Math.abs(polyArea(r.poly)) >= 5) check('bathrooms have a basin', fx.some((f) => f.type === 'vanity'), where);
+        const odd = fx.filter((f) => ['seating', 'tables', 'beds'].includes(f.type) || f.kind === 'bookcase');
+        check('no lounge furniture in a bathroom', odd.length === 0, `${where}: ${odd.map((f) => f.name).join(', ')}`);
       }
 
       // ---- doors and circulation

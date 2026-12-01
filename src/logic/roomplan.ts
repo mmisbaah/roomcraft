@@ -484,6 +484,184 @@ export function spotOverRun(
   return null;
 }
 
+// ---------------------------------------------------------------------------
+// Bathroom
+// ---------------------------------------------------------------------------
+//
+// A bathroom is three fixtures that all need a wall and a patch of floor in
+// front of them: the shower or bath in a corner away from the door, the
+// vanity and the toilet along the walls, nothing in the door's swing. The
+// general fill scanned a 0.5 m grid and kept the whole door wall clear, which
+// in a 2.4 x 2.6 m room left no place for a shower at all — and the space went
+// to an armchair instead.
+
+const BATH_TYPES = new Set(['vanity', 'toilet', 'shower', 'bathtub']);
+
+export function isBathGroupPiece(f: FurnItem): boolean {
+  return f.mount === 'floor' && BATH_TYPES.has(f.type);
+}
+
+type Box = { x0: number; y0: number; x1: number; y1: number };
+const boxOf = (x: number, y: number, w: number, d: number): Box => ({ x0: x - w / 2, y0: y - d / 2, x1: x + w / 2, y1: y + d / 2 });
+const hits = (a: Box, b: Box, pad = 0) => a.x0 < b.x1 - pad && b.x0 < a.x1 - pad && a.y0 < b.y1 - pad && b.y0 < a.y1 - pad;
+const insideBox = (poly: Vec2[], b: Box) =>
+  [[b.x0, b.y0], [b.x1, b.y0], [b.x1, b.y1], [b.x0, b.y1]].every(([x, y]) => pointInPolyLoose({ x, y }, poly));
+function pointInPolyLoose(p: Vec2, poly: Vec2[]): boolean {
+  // on the outline counts as inside: a fixture's back sits on the wall line
+  for (let i = 0; i < poly.length; i++) if (distPointSeg(p, poly[i], poly[(i + 1) % poly.length]) < 0.035) return true;
+  let c = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const a = poly[i];
+    const b = poly[j];
+    if (a.y > p.y !== b.y > p.y && p.x < ((b.x - a.x) * (p.y - a.y)) / (b.y - a.y) + a.x) c = !c;
+  }
+  return c;
+}
+
+/** Floor to keep clear in front of each fixture, and beside the toilet. */
+// 55 cm in front of the toilet and basin (the usual 53 cm minimum), 60 cm to step out of a shower or bath.
+const FRONT: Record<string, number> = { shower: 0.6, bathtub: 0.6, toilet: 0.55, vanity: 0.55 };
+
+export function composeBath(
+  poly: Vec2[],
+  edges: EdgeInfo[],
+  others: PlacedItem[],
+  byId: Map<string, FurnItem>,
+  pieces: PlacedItem[],
+  jitter = 0.05,
+): Placed | null {
+  const F = (p: PlacedItem) => byId.get(p.itemId)!;
+  const walls = wallsOf(poly, edges);
+  if (!walls.length) return null;
+
+  // Where people come in: in front of each door standing in this room's
+  // outline, as deep as the leaf is wide. A door edge with no door in it yet
+  // keeps its whole length clear, as before.
+  const doorZones: Box[] = [];
+  const doorPts: Vec2[] = [];
+  for (const d of others) {
+    const f = byId.get(d.itemId);
+    if (!f || f.type !== 'doors') continue;
+    const w = walls.find((x) => distPointSeg(d, x.a, x.b) < 0.35);
+    if (!w) continue;
+    const t = (d.x - w.a.x) * w.u.x + (d.y - w.a.y) * w.u.y;
+    const depth = Math.max(0.9, Math.min(f.w, 1.0));
+    const p0 = at(w, t - f.w / 2 - 0.05, 0);
+    const p1 = at(w, t + f.w / 2 + 0.05, depth);
+    doorZones.push({ x0: Math.min(p0.x, p1.x), y0: Math.min(p0.y, p1.y), x1: Math.max(p0.x, p1.x), y1: Math.max(p0.y, p1.y) });
+    doorPts.push(at(w, t, 0.3));
+  }
+  for (const w of walls) {
+    if (w.kind !== 'door' || doorZones.some((z) => distPointSeg({ x: (z.x0 + z.x1) / 2, y: (z.y0 + z.y1) / 2 }, w.a, w.b) < 1.2)) continue;
+    const p0 = at(w, 0, 0);
+    const p1 = at(w, w.len, 0.91);
+    doorZones.push({ x0: Math.min(p0.x, p1.x), y0: Math.min(p0.y, p1.y), x1: Math.max(p0.x, p1.x), y1: Math.max(p0.y, p1.y) });
+    doorPts.push(at(w, w.len / 2, 0.3));
+  }
+  const fixed: Box[] = others
+    .filter((o) => {
+      const f = byId.get(o.itemId);
+      return f && f.mount === 'floor' && !isFlat(f) && Number.isFinite(o.x);
+    })
+    .map((o) => {
+      const f = F(o);
+      const sz = rotatedSize(f.w, f.d, o.rot);
+      return boxOf(o.x, o.y, sz.w, sz.d);
+    });
+
+  type Spot = { p: PlacedItem; body: Box; front: Box; score: number };
+  const spotsFor = (p: PlacedItem): Spot[] => {
+    const f = F(p);
+    const out: Spot[] = [];
+    for (const w of walls) {
+      const rot = snapRot(w.n);
+      const sz = rotatedSize(f.w, f.d, rot);
+      const along = Math.abs(w.u.x) * sz.w + Math.abs(w.u.y) * sz.d;
+      const deep = Math.abs(w.n.x) * sz.w + Math.abs(w.n.y) * sz.d;
+      if (along > w.len - 0.02) continue;
+      const corner = f.type === 'shower' || f.type === 'bathtub';
+      const lo = along / 2 + 0.01;
+      const hi = w.len - along / 2 - 0.01;
+      const ts = corner ? [lo, hi] : [];
+      if (!corner) for (let t = lo; t <= hi + 1e-6; t += 0.05) ts.push(t);
+      // the toilet's centre stays 40 cm from a side wall
+      for (const t of ts) {
+        if (f.type === 'toilet' && (t < 0.4 || t > w.len - 0.4)) continue;
+        const c = at(w, t, WALL_GAP + deep / 2);
+        const body = boxOf(c.x, c.y, sz.w, sz.d);
+        if (!insideBox(poly, body)) continue;
+        if (doorZones.some((z) => hits(body, z, 0.01)) || fixed.some((z) => hits(body, z, 0.01))) continue;
+        // clear floor in front (the toilet's is a little wider than the pan)
+        const fw = f.type === 'toilet' ? 0.76 : along;
+        const fc = at(w, t, WALL_GAP + deep + FRONT[f.type] / 2);
+        const fa = Math.abs(w.u.x) * fw + Math.abs(w.n.x) * FRONT[f.type];
+        const fb = Math.abs(w.u.y) * fw + Math.abs(w.n.y) * FRONT[f.type];
+        const front = boxOf(fc.x, fc.y, fa, fb);
+        if (!insideBox(poly, front)) continue;
+        let score = 0;
+        const solid = w.kind === 'wall';
+        const toDoor = doorPts.length ? Math.min(...doorPts.map((d) => Math.hypot(d.x - c.x, d.y - c.y))) : 2;
+        if (corner) {
+          score += 1.2 * Math.min(toDoor, 3); // the wet corner, away from the door
+          if (f.type === 'shower' && w.kind === 'window') score -= 2;
+        } else if (f.type === 'vanity') {
+          score += solid ? 1.5 : -0.5; // a mirror wants a solid wall
+          score += 0.4 * Math.max(0, 2 - toDoor); // by the way in
+        } else {
+          score += solid ? 0.5 : 0;
+          score += 0.3 * Math.min(toDoor, 2); // not the first thing through the door
+        }
+        score += (Math.random() - 0.5) * jitter * 4;
+        out.push({ p: { ...p, x: c.x, y: c.y, rot }, body, front, score });
+      }
+    }
+    return out.sort((a, b) => b.score - a.score);
+  };
+
+  // Fixtures in order of how hard they are to fit; a few best partial layouts
+  // are carried forward at each step.
+  const wet = pieces.filter((p) => F(p).type === 'bathtub' || F(p).type === 'shower');
+  const vanity = pieces.find((p) => F(p).type === 'vanity');
+  const toilet = pieces.find((p) => F(p).type === 'toilet');
+  const combos: PlacedItem[][] = [];
+  const tub = wet.find((p) => F(p).type === 'bathtub');
+  const shower = wet.find((p) => F(p).type === 'shower');
+  const core = [vanity, toilet].filter(Boolean) as PlacedItem[];
+  if (tub && shower) combos.push([tub, shower, ...core]);
+  if (tub) combos.push([tub, ...core]);
+  if (shower) combos.push([shower, ...core]);
+  // never give up the toilet or the wet area for the vanity
+  if (toilet && tub) combos.push([tub, toilet]);
+  if (toilet && shower) combos.push([shower, toilet]);
+  if (core.length) combos.push(core);
+  if (toilet) combos.push([toilet]);
+
+  type State = { placed: Spot[]; score: number };
+  for (const combo of combos) {
+    let beam: State[] = [{ placed: [], score: 0 }];
+    for (const p of combo) {
+      const cands = spotsFor(p);
+      const next: State[] = [];
+      for (const st of beam) {
+        let n = 0;
+        for (const c of cands) {
+          // bodies never overlap anything; fronts may share floor but not stand on a body
+          if (st.placed.some((q) => hits(c.body, q.body, 0.01) || hits(c.front, q.body, 0.01) || hits(c.body, q.front, 0.01))) continue;
+          next.push({ placed: [...st.placed, c], score: st.score + c.score });
+          if (++n >= 8) break;
+        }
+      }
+      beam = next.sort((a, b) => b.score - a.score).slice(0, 12);
+      if (!beam.length) break;
+    }
+    if (beam.length && beam[0].placed.length === combo.length) {
+      const placed = beam[0].placed.map((s) => s.p);
+      return { placed, dropped: pieces.filter((p) => !placed.some((q) => q.uid === p.uid)) };
+    }
+  }
+  return null;
+}
+
 function finish(pieces: PlacedItem[], placed: PlacedItem[] | null): Placed | null {
   if (!placed) return null;
   const ids = new Set(placed.map((p) => p.uid));

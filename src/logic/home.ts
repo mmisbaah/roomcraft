@@ -146,7 +146,18 @@ function subtract(len: number, cut: DoorSpan[]): DoorSpan[] {
  * between the two rooms, and carry the door or archway between them; what is
  * left of each room's edges is drawn on the edge itself as before.
  */
+let pieceCache: { rooms: Room[]; items: PlacedItem[]; out: WallPiece[] } | null = null;
+
 export function wallPieces(rooms: Room[], items: PlacedItem[], byId: Map<string, FurnItem>): WallPiece[] {
+  // The plan redraws on every pointer move; the walls only change with the
+  // rooms or the furniture (a door moving), so the last answer is kept.
+  if (pieceCache && pieceCache.rooms === rooms && pieceCache.items === items) return pieceCache.out;
+  const out = computeWallPieces(rooms, items, byId);
+  pieceCache = { rooms, items, out };
+  return out;
+}
+
+function computeWallPieces(rooms: Room[], items: PlacedItem[], byId: Map<string, FurnItem>): WallPiece[] {
   const shared = sharedWalls(rooms);
   const byId2 = new Map(rooms.map((r) => [r.id, r]));
   const out: WallPiece[] = [];

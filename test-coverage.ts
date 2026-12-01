@@ -14,7 +14,8 @@ const S = () => useStore.getState();
 const BY = new Map(LIBRARY.map((f) => [f.id, f]));
 
 /**
- * One exemption: hallways and entryways at the 120 m² size (see below). An
+ * One exemption: hallways, entryways, pantries and closets at the 120 m² size
+ * (see below). An
  * earlier version held corridors and pantries back at every size; every other
  * room still has to reach the floor, so a room that stops being filled shows.
  */
@@ -88,7 +89,10 @@ for (const [label, w, h] of SIZES) {
     // cabinets, a sideboard — tops out around 7–9% under the piece cap; the
     // earlier fill met the floor by standing sofas, a sectional and dining
     // tables in it, which AI Fill no longer does (see ROOM_EXTRA_KINDS).
-    const exempt = label === 'xlarge' && (kind === 'hallway' || kind === 'entryway');
+    // The same holds for a 120 m² pantry or walk-in closet: their storage
+    // stands against the walls and tops out around 7%; reaching the floor
+    // took armchairs and side tables, which utility rooms no longer get.
+    const exempt = label === 'xlarge' && ['hallway', 'entryway', 'pantry', 'closet'].includes(kind);
     const shortBy = !exempt && pct < COVERAGE_FLOOR * 100 - TOLERANCE;
     if (shortBy) short.push(`${label}/${kind} ${pct.toFixed(1)}%`);
     rows.push(

@@ -95,7 +95,7 @@ const LIVE = process.env.LIVE;
     await p.locator('.drawer .variant').first().waitFor({ timeout: 15000 }).catch(() => {});
     check('challenge: entering the current plan lists it', (await p.locator('.drawer .variant').count()) === 1);
     await p.locator('.drawer .variant').first().getByRole('button', { name: /Vote/ }).click();
-    await p.waitForTimeout(500);
+    await p.locator('.drawer .variant').first().getByText(/1 vote/).waitFor({ timeout: 10000 }).catch(() => {});
     check('challenge: voting counts', (await p.locator('.drawer .variant').first().innerText()).includes('1 vote'));
     }
     await p.locator('.drawer .modal-x, .modal .modal-x').first().click();
@@ -133,7 +133,10 @@ const LIVE = process.env.LIVE;
     const vst = await state(viewer.p);
     check('view link opens in 3D, view-only', vst.mode === '3d' && (await viewer.p.locator('.shared-banner').count()) === 1, JSON.stringify(vst));
     await viewer.p.getByRole('button', { name: /Remix this room/ }).first().click();
-    await viewer.p.waitForTimeout(900);
+    // Wait for the copy to come back rather than a fixed pause: with three
+    // browsers rendering 3D in software the round trip can take seconds.
+    await viewer.p.waitForFunction(() => !!window.__rcCollab.getState().cloud?.key, null, { timeout: 15000 }).catch(() => {});
+    await viewer.p.waitForTimeout(300);
     const vurl = viewer.p.url();
     check('remix makes the viewer their own editable copy', !(await viewer.p.locator('.shared-banner').count()) && !vurl.includes(viewLink.split('?p=')[1]), vurl);
     // Done with the other two browsers; software 3D in three at once is slow.

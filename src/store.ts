@@ -69,7 +69,7 @@ export interface FillOpts {
   variety?: number;
 }
 import { composeLivingGroup, cornerSpots, isGroupPiece, lampBesideSeat, openFit, relatticeOverTable, snapToWall, wallSpots } from './logic/livingplan';
-import { composeBedGroup, composeKitchen, isBedGroupPiece, isKitchenGroupPiece, isOverRunPiece, spotOverRun } from './logic/roomplan';
+import { composeBath, composeBedGroup, composeKitchen, isBathGroupPiece, isBedGroupPiece, isKitchenGroupPiece, isOverRunPiece, spotOverRun } from './logic/roomplan';
 import { activateLicense, getLicense, startCheckout } from './lib/checkout';
 import { CLEARANCE, RULES } from './logic/rules';
 import { planHome } from './logic/home';
@@ -376,6 +376,9 @@ const nextRoomId = () => `r${++roomSeq}-${Date.now().toString(36)}`;
  * step moves on to a different piece of the same category, which is how the
  * free rows end up as cabinet runs rather than duplicates.
  */
+/** Rooms whose furniture is fixtures and storage, never armchairs or side tables. */
+const UTILITY_ROOMS: RoomKind[] = ['bathroom', 'laundry', 'pantry', 'closet'];
+
 const ROOM_QUANTITY: Record<string, number> = {
   'kitchen:fridge': 1,
   'kitchen:range': 1,
@@ -1383,17 +1386,19 @@ export const useStore = create<AppState>((set, get) => ({
       // and counted against the room's limits but not yet put down.
       // Rooms whose key pieces are laid out together as one arrangement:
       // living rooms (logic/livingplan.ts), bedrooms and kitchens (logic/roomplan.ts).
-      const composer: 'living' | 'bed' | 'kitchen' | null =
+      const composer: 'living' | 'bed' | 'kitchen' | 'bath' | null =
         room.kind === 'living'
           ? 'living'
           : ['bedroom', 'guest', 'kids'].includes(room.kind)
             ? 'bed'
             : room.kind === 'kitchen'
               ? 'kitchen'
-              : null;
+              : room.kind === 'bathroom'
+                ? 'bath'
+                : null;
       const composeHere = composer !== null;
       const groupPiece = (f: FurnItem) =>
-        composer === 'living' ? isGroupPiece(f) : composer === 'bed' ? isBedGroupPiece(f) : composer === 'kitchen' ? isKitchenGroupPiece(f) : false;
+        composer === 'living' ? isGroupPiece(f) : composer === 'bed' ? isBedGroupPiece(f) : composer === 'kitchen' ? isKitchenGroupPiece(f) : composer === 'bath' ? isBathGroupPiece(f) : false;
       let deferGroup = false;
       // Set once the coverage top-up has run out of the room's own kinds.
       let broadTopUp = false;
@@ -1452,6 +1457,8 @@ export const useStore = create<AppState>((set, get) => ({
             pool = pool.filter((i) => !BEDROOM_ONLY.has(i.kind));
           }
         }
+        // No bookcase in a bathroom, whatever a shelving step substitutes.
+        if (UTILITY_ROOMS.includes(room.kind) && room.kind !== 'closet') pool = pool.filter((i) => i.kind !== 'bookcase');
         if (!pool.length) return false;
         // R22 — the coffee table should be 1/2 to 2/3 the length of the sofa.
         if (step.kind === 'coffee') {
@@ -1593,11 +1600,17 @@ export const useStore = create<AppState>((set, get) => ({
           const styled = eligible.filter((p) => stylePref.includes(p.style));
           if (styled.length) eligible.splice(0, eligible.length, ...styled);
         }
-        const pick = preferLarge
-          ? [...eligible].sort((a, b) => b.w * b.d - a.w * a.d)[
-              Math.floor(Math.random() * Math.min(3, eligible.length))
-            ]
-          : eligible[Math.floor(Math.random() * eligible.length)];
+        // A small bathroom takes one of its most compact showers or baths (and,
+        // when it is tiny, vanities): the wet area is the fixture it cannot do
+        // without, and a 1.2 m enclosure will not go in a 1.6 m-deep room.
+        const compactWet = composer === 'bath' && roomArea < 8 && (step.type === 'shower' || step.type === 'bathtub' || (step.type === 'vanity' && roomArea < 5.5));
+        const pick = compactWet
+          ? [...eligible].sort((a, b) => a.w * a.d - b.w * b.d)[Math.floor(Math.random() * Math.min(2, eligible.length))]
+          : preferLarge
+            ? [...eligible].sort((a, b) => b.w * b.d - a.w * a.d)[
+                Math.floor(Math.random() * Math.min(3, eligible.length))
+              ]
+            : eligible[Math.floor(Math.random() * eligible.length)];
 
         // A light that lands too close to another light is retried against the rest
         // of the pool rather than dropped. Rule 1 is a hard spacing, and the
@@ -1724,8 +1737,10 @@ export const useStore = create<AppState>((set, get) => ({
        * to the general fill instead.
        */
       const composeDeferred = (fallback: boolean): PlacedItem[] => {
-        const compose = composer === 'bed' ? composeBedGroup : composer === 'kitchen' ? composeKitchen : composeLivingGroup;
-        const result = compose(room.poly, edges, items, ITEM_INDEX, deferred, 0.05 + (opts.variety ?? 0) * 9);
+        const compose = composer === 'bed' ? composeBedGroup : composer === 'kitchen' ? composeKitchen : composer === 'bath' ? composeBath : composeLivingGroup;
+        // The bathroom works from where its door actually is, not the whole door wall.
+        const around = composer === 'bath' ? [...items, ...home.doors] : items;
+        const result = compose(room.poly, edges, around, ITEM_INDEX, deferred, 0.05 + (opts.variety ?? 0) * 9);
         const keep = result ? result.placed : [];
         const drop = result ? result.dropped : [...deferred];
         for (const it of drop) {
@@ -1821,7 +1836,9 @@ export const useStore = create<AppState>((set, get) => ({
       };
       const topUp: PresetStep[] = [
         ...steps,
-        ...[...new Set<PresetStep['type']>([...extraTypes, 'seating', 'tables', 'storage'])].map((type) => ({ type })),
+        // Utility rooms top up only from their own extras: a bathroom with
+        // floor to spare does not get a dining chair or a side table.
+        ...[...new Set<PresetStep['type']>([...extraTypes, ...(UTILITY_ROOMS.includes(room.kind) ? [] : (['seating', 'tables', 'storage'] as const))])].map((type) => ({ type })),
       ]
         .map((step, i) => ({ step, i, a: largestFor(step) }))
         .sort((x, y) => y.a - x.a || x.i - y.i)

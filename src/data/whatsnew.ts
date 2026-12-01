@@ -9,6 +9,14 @@ export interface NewsItem {
 
 export const NEWS: NewsItem[] = [
   {
+    id: '2026-12-d',
+    date: 'December 2026',
+    title: 'Bathrooms that work',
+    body:
+      'AI Fill now plans a bathroom the way a fitter would: the shower or bath in the corner away from the door, the basin and toilet along the walls ' +
+      'with room to stand in front of each, nothing in the door swing. Small bathrooms get compact fittings, and no bathroom gets an armchair.',
+  },
+  {
     id: '2026-12-c',
     date: 'December 2026',
     title: 'Your plan is one home now',
